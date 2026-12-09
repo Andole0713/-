@@ -2461,3 +2461,4 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .plans-fold[open] > summary::after{content:"▴"}
 .wiz-use{margin:10px 0 0;padding:8px 12px;border-radius:10px;background:var(--paper-2);font-size:13.5px;font-weight:700;text-align:center}
 .cr-note{display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:2px}
+.haco-connect-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}

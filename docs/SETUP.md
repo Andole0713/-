@@ -290,14 +290,28 @@ hacomono の契約を見て、会員のプランと利用できる期限を自�
 hacomono の API 連携オプション（月額2,000円・税抜）の契約が必要です。
 
 1. **SQL**：SQL Editor で `supabase/migrations/20261128000000_hacomono_link.sql` を実行
-2. **API トークン**：hacomono の管理画面で API トークンを発行し、Supabase に登録（トークンはチャットやメールに書かない）
-   ```bash
-   npx supabase secrets set HACOMONO_BRAND=<ブランドコード（管理サイトのURL https://<ここ>.admin.hacomono.jp の部分）>
-   npx supabase secrets set HACOMONO_API_TOKEN=<発行したトークン>
-   npx supabase functions deploy hacomono-sync --no-verify-jwt
-   npx supabase functions deploy hacomono-webhook --no-verify-jwt
-   ```
-   （CRON_SECRET・SITE_URL は上の「古い動画の自動削除」などで登録済みのものを使います）
+2. **hacomono とつなぐ（API の鍵の受け取り）**：hacomono の API は、固定のトークンではなく、管理ユーザーで一度ログイン・同意して鍵を受け取る方式（OAuth 2.0 の Authorization Code Grant＋PKCE）です
+   1. hacomono の管理画面で「API連携用」の管理ユーザーを作る（管理ロールは LEVEL1〜5。「システム管理者」で許可すると、スコープの制限が効かない）
+   2. hacomono の管理画面で「開発アプリケーション」を作る
+      - 名称：オルタイムゴルフ会員アプリ
+      - リダイレクトURL：`https://<プロジェクトID>.supabase.co/functions/v1/hacomono-oauth`
+      - スコープ：OpenID・マスタ 読取・メンバ 読取・予約 読取・予約（自由枠）・キャンセル
+      - アクセストークンの有効期限は2時間、リフレッシュトークンは30日（初期値のまま）
+   3. SQL Editor で `supabase/migrations/20261202000000_hacomono_oauth.sql` を実行
+   4. 発行されたクライアントID・シークレットを Supabase に登録（チャットやメールに書かない）。Dashboard の Edge Functions → Secrets に入れるか、次のコマンドで登録（どちらも Supabase の Owner／Administrator の権限が必要）
+      ```bash
+      npx supabase secrets set HACOMONO_BRAND=<ブランドコード（管理サイトのURL https://<ここ>-admin.hacomono.jp の部分）>
+      npx supabase secrets set HACOMONO_CLIENT_ID=<クライアントID>
+      npx supabase secrets set HACOMONO_CLIENT_SECRET=<クライアントシークレット>
+      npx supabase secrets set SITE_URL=https://andole0713.github.io/-/app
+      npx supabase functions deploy hacomono-oauth --no-verify-jwt
+      npx supabase functions deploy hacomono-sync --no-verify-jwt
+      npx supabase functions deploy hacomono-webhook --no-verify-jwt
+      npx supabase functions deploy hacomono-schedule --no-verify-jwt
+      ```
+   5. アプリのスタッフ画面「やること」→「🔗 hacomono 連携」で「hacomono とつなぐ」を押し、API連携用の管理ユーザーでログインして許可する。「つながっています」と出れば完了
+   - 鍵（アクセストークン）は2時間で切れるので、サーバーが自動で延長します（15分ごとのシフトの読み込みのついでに延長されます）。30日以上どの自動処理も動かなかったときは、もう一度「hacomono とつなぐ」を押してください
+   - 管理サイトが独自ドメインのときは `HACOMONO_ADMIN_DOMAIN`、Admin API の入口が違うときは `HACOMONO_API_BASE` で指定できます
 3. **プランの結びつき**：スタッフ画面の「やること」→「🔗 hacomono 連携」で「hacomono のプランを読み込む」を押し、オンラインのプランごとにアプリのプランを選んで保存
 4. **Webhook**：hacomono の管理画面「システム → 連携・拡張 → Webhook」で作成
    - URL：`https://<プロジェクトID>.supabase.co/functions/v1/hacomono-webhook`
@@ -329,7 +343,7 @@ hacomono の API 連携オプション（月額2,000円・税抜）の契約が�
 
 1. SQL Editor で `supabase/migrations/20261129000000_meeting_booking.sql` と `20261130000000_meeting_hacomono_shift.sql` を実行する
 2. デプロイ：`supabase functions deploy hacomono-schedule --no-verify-jwt`
-   - 必要な環境変数は上と同じ（HACOMONO_BRAND・HACOMONO_API_TOKEN・CRON_SECRET・SITE_URL）。店舗が複数あるときは HACOMONO_STUDIO_ID も入れる
+   - 必要な環境変数は上と同じ（HACOMONO_BRAND・HACOMONO_CLIENT_ID・HACOMONO_CLIENT_SECRET・CRON_SECRET・SITE_URL）。店舗が複数あるときは HACOMONO_STUDIO_ID も入れる
 3. アプリのスタッフ画面「📅 オンライン面談の受付」で、担当するプロ・コーチにチェックを入れ、hacomono のスタッフコード（コーチA・B。例：`IN0001, IN0002`）を入れて保存する
 4. 「今すぐ hacomono から読み込む」を押して、結果（何日分・何件）が出ることを確かめる
 5. 15分ごとの自動の読み込みを登録する（SQL Editor）

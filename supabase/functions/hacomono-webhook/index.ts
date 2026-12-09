@@ -5,10 +5,11 @@
 //   ・予約の知らせ → いまは記録だけ（「次回の面談」への反映は、予約の方式が決まってから）
 //   ・hacomono は 200〜299 が返らないと最大10回送り直すため、署名が正しければ、処理に失敗しても 200 を返す
 //     （失敗は hacomono_events に記録し、毎日の確認 hacomono-sync で取り戻す）
-// 必要な環境変数：HACOMONO_WEBHOOK_SECRET（hacomono の管理画面で Webhook を作ると表示されるシークレット）・HACOMONO_BRAND・HACOMONO_API_TOKEN
+// 必要な環境変数：HACOMONO_WEBHOOK_SECRET（hacomono の管理画面で Webhook を作ると表示されるシークレット）・HACOMONO_BRAND・HACOMONO_CLIENT_ID・HACOMONO_CLIENT_SECRET（鍵はスタッフ画面の「hacomono とつなぐ」で受け取る）
 // デプロイ：supabase functions deploy hacomono-webhook --no-verify-jwt
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { HacomonoClient, jstToday, verifyWebhook } from "../_shared/hacomono.ts";
+import { jstToday, verifyWebhook } from "../_shared/hacomono.ts";
+import { connectClient } from "../_shared/hacomono_auth.ts";
 import { loadPlanMap, profileForHacomonoMember, syncMember } from "../_shared/hacomono_sync.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -45,8 +46,7 @@ Deno.serve(async (req) => {
   try {
     if (type === "TEST_TEST") result = "送信テストを受け取りました";
     else if (MEMBER_EVENTS.has(type) && hid) {
-      if (!env("HACOMONO_BRAND") || !env("HACOMONO_API_TOKEN")) throw new Error("hacomono の接続情報がまだ設定されていません");
-      const client = new HacomonoClient(env("HACOMONO_BRAND"), env("HACOMONO_API_TOKEN"));
+      const client = await connectClient(db, env);
       const profile = await profileForHacomonoMember(db, client, hid);
       if (!profile) result = "アプリに結びつく会員がいません（同じメールアドレスの登録なし）";
       else {
