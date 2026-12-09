@@ -15,3 +15,22 @@ verify_jwt = false
 # （代わりに CRON_SECRET を確認している）
 [functions.meeting-reminders]
 verify_jwt = false
+
+# スタッフ向けのまとめメールは定期実行から呼ばれるため、JWT 検証を無効にする
+# （代わりに CRON_SECRET を確認している）
+[functions.staff-digest]
+verify_jwt = false
+
+# hacomono 連携：定期実行・hacomono からの通知・hacomono からの戻り（同意のあと）から呼ばれるため、JWT 検証を無効にする
+# （代わりに、それぞれの中で CRON_SECRET・Webhook の署名・合言葉（state）・ログイン中の管理者かを確認している）
+[functions.hacomono-sync]
+verify_jwt = false
+
+[functions.hacomono-webhook]
+verify_jwt = false
+
+[functions.hacomono-schedule]
+verify_jwt = false
+
+[functions.hacomono-oauth]
+verify_jwt = false

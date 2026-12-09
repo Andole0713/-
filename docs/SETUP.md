@@ -284,6 +284,22 @@ Web で解約・解約の取り消し・契約終了があると、管理画面�
 
 途中の変更：月の入れ替え（↑↓）、「この月から後ろを1か月ずらす」（休会などで延期するとき）、月の追加・削除、公開日を待たずに今すぐ公開、がいつでもできます。会員には、まだ公開前の月はテーマだけが見え、ドリルの中身は公開日まで見えません。
 
+## 8.4 サーバーの処理（Edge Functions）の自動デプロイ
+
+main に `supabase/functions` の変更がマージされるたびに、GitHub Actions（`.github/workflows/deploy-functions.yml`）が Supabase へ自動でデプロイします。パソコンでコマンドを打つ必要はありません。
+
+**最初に1回だけ（Supabase の Owner／Administrator が行う）**
+1. Supabase にログインし、右上のアイコン →「Account preferences」→「Access Tokens」を開く（https://supabase.com/dashboard/account/tokens ）
+2. 「Generate new token」を押し、名前を `GitHub Actions` などにして発行する（表示されたトークンはチャットやメールに書かない）
+3. GitHub のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」
+   - Name：`SUPABASE_ACCESS_TOKEN`
+   - Secret：2で発行したトークン
+4. GitHub の「Actions」→「Deploy Supabase Edge Functions」→「Run workflow」で一度動かし、緑のチェックが付けば完了
+
+- トークンを登録していないあいだは、デプロイをとばします（失敗にはなりません）
+- JWT 検証を無効にする関数（定期実行・Stripe・hacomono から呼ばれるもの）は `supabase/config.toml` に書いてあります。新しい関数を足すときは、ここも直します
+- トークンを発行した人が組織から外れると使えなくなります。そのときは、別の Owner／Administrator が発行し直して登録し直してください
+
 ## 8.5 hacomono 連携（契約の自動反映）
 
 hacomono の契約を見て、会員のプランと利用できる期限を自動で合わせます（契約中は期限が延び続け、解約・退会で止まる）。アプリの会員と hacomono の会員は、同じメールアドレスで自動で結びつきます（違う場合はスタッフ画面から手動で結べます）。
