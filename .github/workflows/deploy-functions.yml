@@ -1,0 +1,42 @@
+# main にサーバーの処理（supabase/functions）の変更が入るたびに、Supabase の Edge Functions へ自動でデプロイする
+#   ・必要な設定（1回だけ）：GitHub の Settings → Secrets and variables → Actions に、
+#     SUPABASE_ACCESS_TOKEN（Supabase の Owner／Administrator のアカウントで発行したアクセストークン）を登録する
+#   ・登録していないあいだは、デプロイをとばす（失敗にはしない）
+#   ・JWT 検証を無効にする関数は supabase/config.toml に書いてある
+#   ・Actions の画面の「Run workflow」から、手動でも実行できる
+name: Deploy Supabase Edge Functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - 'supabase/config.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-functions
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: xputqvfiowxbwnhagjop
+    steps:
+      - name: アクセストークンの確認
+        if: ${{ env.SUPABASE_ACCESS_TOKEN == '' }}
+        run: echo "::warning::SUPABASE_ACCESS_TOKEN が GitHub の Secrets に登録されていないため、デプロイをとばしました"
+      - uses: actions/checkout@v4
+        if: ${{ env.SUPABASE_ACCESS_TOKEN != '' }}
+      - uses: supabase/setup-cli@v1
+        if: ${{ env.SUPABASE_ACCESS_TOKEN != '' }}
+        with:
+          version: latest
+      - name: すべての Edge Functions をデプロイ
+        if: ${{ env.SUPABASE_ACCESS_TOKEN != '' }}
+        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --use-api
