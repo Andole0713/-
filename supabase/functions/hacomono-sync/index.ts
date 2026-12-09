@@ -6,11 +6,12 @@
 //       { "mode": "member", "member_id": "…" }   … 1人だけ今すぐ確認
 //       { "mode": "link", "member_id": "…", "hacomono_member_id": 123 } … スタッフが手動で結ぶ（そのあと確認）
 //       { "mode": "all" }                        … 全員を今すぐ確認
-// 必要な環境変数：HACOMONO_BRAND（ブランドコード）・HACOMONO_API_TOKEN・CRON_SECRET・SITE_URL
+// 必要な環境変数：HACOMONO_BRAND（ブランドコード）・HACOMONO_CLIENT_ID・HACOMONO_CLIENT_SECRET・CRON_SECRET・SITE_URL
 //   （SUPABASE_URL・SUPABASE_SERVICE_ROLE_KEY は Supabase が自動で設定）
 // デプロイ：supabase functions deploy hacomono-sync --no-verify-jwt（呼び出し元はこの中で確認する）
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { HacomonoClient, jstToday } from "../_shared/hacomono.ts";
+import { connectClient } from "../_shared/hacomono_auth.ts";
 import { loadPlanMap, syncMember, type Profile, type SyncResult } from "../_shared/hacomono_sync.ts";
 
 const JOB = "hacomono-sync";
@@ -43,15 +44,13 @@ async function isAdmin(req: Request): Promise<boolean> {
   return p?.role === "admin";
 }
 
-function client(): HacomonoClient {
-  if (!env("HACOMONO_BRAND") || !env("HACOMONO_API_TOKEN")) throw new Error("hacomono の接続情報（HACOMONO_BRAND・HACOMONO_API_TOKEN）がまだ設定されていません");
-  return new HacomonoClient(env("HACOMONO_BRAND"), env("HACOMONO_API_TOKEN"));
-}
+// hacomono の API を呼ぶ入口（スタッフ画面の「hacomono とつなぐ」で受け取った鍵を使い、期限が近ければ延長する）
+const client = (): Promise<HacomonoClient> => connectClient(db, env);
 
 const PROFILE_COLS = "id, email, plan, access_until, role";
 
 async function runAll(): Promise<{ checked: number; changed: number; errors: number; results: SyncResult[] }> {
-  const c = client();
+  const c = await client();
   const map = await loadPlanMap(db);
   if (!map.length) throw new Error("hacomono のプランとアプリのプランの対応がまだ設定されていません");
   const today = jstToday();
@@ -89,18 +88,19 @@ Deno.serve(async (req) => {
 
   try {
     if (mode === "status") {
-      const [{ count: links }, { data: map }, { data: last }] = await Promise.all([
+      const [{ count: links }, { data: map }, { data: last }, { data: oauth }] = await Promise.all([
         db.from("hacomono_links").select("member_id", { count: "exact", head: true }),
         db.from("hacomono_plan_map").select("hacomono_plan_id"),
         db.from("job_runs").select("ran_at, ok, detail").eq("job", JOB).order("ran_at", { ascending: false }).limit(1),
+        db.from("hacomono_oauth").select("refresh_token, last_error").eq("id", 1).maybeSingle(),
       ]);
       return reply({
-        configured: { brand: !!env("HACOMONO_BRAND"), token: !!env("HACOMONO_API_TOKEN"), webhookSecret: !!env("HACOMONO_WEBHOOK_SECRET"), cron: !!env("CRON_SECRET") },
+        configured: { brand: !!env("HACOMONO_BRAND"), client: !!env("HACOMONO_CLIENT_ID") && !!env("HACOMONO_CLIENT_SECRET"), token: !!env("HACOMONO_API_TOKEN") || !!oauth?.refresh_token, oauthError: oauth?.last_error ?? null, webhookSecret: !!env("HACOMONO_WEBHOOK_SECRET"), cron: !!env("CRON_SECRET") },
         links: links ?? 0, mapped: map?.length ?? 0, lastRun: last?.[0] ?? null,
       });
     }
     if (mode === "plans") {
-      const plans = await client().listPlans();
+      const plans = await (await client()).listPlans();
       const { data: map } = await db.from("hacomono_plan_map").select("hacomono_plan_id, app_plan, months");
       return reply({ plans: plans.map((p) => ({ id: p.id, code: p.code ?? "", name: p.name ?? "" })), map: map ?? [] });
     }
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
       if (!body.member_id) return reply({ error: "会員が指定されていません" }, 400);
       const { data: p } = await db.from("profiles").select(PROFILE_COLS).eq("id", body.member_id).maybeSingle();
       if (!p) return reply({ error: "会員が見つかりません" }, 404);
-      const c = client();
+      const c = await client();
       if (mode === "link") {
         const hid = Number(body.hacomono_member_id);
         if (!Number.isInteger(hid) || hid <= 0) return reply({ error: "hacomono の会員IDが正しくありません" }, 400);

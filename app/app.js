@@ -676,7 +676,7 @@ const bookBtn = ({ note = true, label = 'ミーティングを予約する' } = 
   ${note ? '<p class="muted small book-note">予約はhacomono（LINEの予約と同じ画面）で行います。日時の変更も同じ画面からできます。</p>' : ''}</div>`;
 
 function getRoute() {
-  return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  return location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
 }
 function go(path) {
   if (location.hash === `#/${path}`) render();
@@ -4508,8 +4508,15 @@ async function viewHacomono() {
   const tables = await sb.from('hacomono_plan_map').select('hacomono_plan_id, hacomono_plan_name, app_plan, months').then((r) => r, () => ({ error: true }));
   if (tables.error) return header('hacomono 連携', 'admin/dashboard') + '<div class="content"><div class="notice">データベースの設定（20261128000000_hacomono_link.sql）がまだのため表示できません。</div></div>' + adminNav('');
   const map = tables.data || [];
-  const [status, links, events, profiles] = await Promise.all([
+  // hacomono から戻ってきたとき（#/admin/hacomono?hacomono=connected など）の結果を知らせて、アドレスから消す
+  const back = new URLSearchParams(location.hash.split('?')[1] || '');
+  if (back.get('hacomono')) {
+    history.replaceState(null, '', location.pathname + location.search + '#/admin/hacomono');
+    setTimeout(() => toast(back.get('hacomono') === 'connected' ? 'hacomono とつながりました' : `つなげませんでした：${back.get('msg') || ''}`, back.get('hacomono') !== 'connected'), 300);
+  }
+  const [status, oauth, links, events, profiles] = await Promise.all([
     callFunction('hacomono-sync', { mode: 'status' }).catch((e) => ({ error: e.message })),
+    callFunction('hacomono-oauth', { action: 'status' }).catch((e) => ({ error: e.message })),
     sb.from('hacomono_links').select('member_id, hacomono_member_id, linked_by, synced_at, status, detail').then((r) => r.data || [], () => []),
     sb.from('hacomono_events').select('id, type, received_at, result').order('received_at', { ascending: false }).limit(15).then((r) => r.data || [], () => []),
     fetchAll(() => sb.from('profiles').select('id, name, email, plan, access_until, subscription_status, role').neq('role', 'admin')).then((r) => r.data || [], () => []),
@@ -4535,10 +4542,21 @@ async function viewHacomono() {
       <td class="small">${l.synced_at ? esc(fmtShort(l.synced_at)) : '—'}<br><button type="button" class="btn btn-sm btn-sub" data-action="haco-sync-one" data-id="${l.member_id}">今すぐ確認</button></td></tr>`; };
   return header('hacomono 連携', 'admin/dashboard') + `<div class="content">
     <p class="page-lead">hacomono の契約を見て、会員のプランと利用できる期限を自動で合わせます。契約が続いている間は期限が延び、解約・退会すると止まります。アプリの会員と hacomono の会員は、同じメールアドレスで自動で結びつきます。</p>
+    <section class="card haco-connect"><h2>hacomono との接続</h2>
+      ${oauth?.error ? `<p class="small warn-text">サーバーの処理（hacomono-oauth）にまだつながりません：${esc(oauth.error)}</p>`
+        : oauth?.connected ? `<p><span class="pill ok">つながっています</span> <small class="muted">${oauth.connectedAt ? `${esc(fmtShort(oauth.connectedAt))} につなぎました` : ''}${oauth.refreshedAt ? `・最後の延長 ${esc(fmtShort(oauth.refreshedAt))}` : ''}</small></p>
+          ${oauth.lastError ? `<p class="small warn-text">鍵の延長でエラーがありました：${esc(oauth.lastError)}。もう一度「hacomono とつなぐ」を押してください。</p>` : ''}`
+        : '<p><span class="pill warn">まだつながっていません</span></p>'}
+      <p class="muted small">「hacomono とつなぐ」を押すと hacomono のログイン画面が開きます。API連携用の管理ユーザーでログインして許可すると、この画面に戻ります。鍵は自動で延長されます（30日以上自動処理が止まったときは、もう一度つないでください）。</p>
+      <div class="haco-connect-btns"><button type="button" class="btn btn-gold" data-action="haco-connect"${oauth?.configured && oauth.configured.brand && oauth.configured.clientId && oauth.configured.clientSecret ? '' : ' disabled'}>${oauth?.connected ? 'もう一度つなぐ' : 'hacomono とつなぐ'}</button>
+        ${oauth?.connected ? '<button type="button" class="btn btn-sm btn-sub" data-action="haco-disconnect">接続を解除</button>' : ''}</div>
+      ${oauth?.configured && !(oauth.configured.brand && oauth.configured.clientId && oauth.configured.clientSecret) ? '<p class="small">先に、Supabase の Edge Functions → Secrets に <code>HACOMONO_BRAND</code>・<code>HACOMONO_CLIENT_ID</code>・<code>HACOMONO_CLIENT_SECRET</code> を登録してください。</p>' : ''}
+    </section>
     <section class="card"><h2>準備の状態</h2>
       ${status?.error ? `<p class="small warn-text">サーバーの処理（hacomono-sync）にまだつながりません：${esc(status.error)}</p>` : ''}
       <ol class="haco-steps">
-        ${step(cfg.brand && cfg.token, 'hacomono の API トークンとブランドコードを Supabase に登録')}
+        ${step(cfg.brand && (cfg.client || cfg.token), 'hacomono のブランドコード・クライアントID・シークレットを Supabase に登録')}
+        ${step(cfg.token, '「hacomono とつなぐ」で hacomono にログインして許可')}
         ${step(map.length > 0, `hacomono のプランとアプリのプランを結びつける（${map.length}件）`)}
         ${step(cfg.webhookSecret, 'hacomono の管理画面で Webhook を作り、シークレットを Supabase に登録')}
         ${step(cfg.cron && status?.lastRun, '毎日の自動確認を設定（最後の確認：' + (status?.lastRun ? `${esc(fmtShort(status.lastRun.ran_at))}・${esc(status.lastRun.detail || '')}` : 'まだ') + '）')}
@@ -5971,6 +5989,17 @@ const actions = {
     render();
   },
 
+  // hacomono のログイン・同意画面へ（許可すると、サーバーが鍵を受け取ってこの画面に戻す）
+  'haco-connect': async (el) => {
+    el.disabled = true; el.textContent = 'hacomono を開いています…';
+    try { const { url } = await callFunction('hacomono-oauth', { action: 'start' }); location.href = url; }
+    catch (e) { toast(e.message, true); el.disabled = false; el.textContent = 'hacomono とつなぐ'; }
+  },
+  'haco-disconnect': async () => {
+    if (!(await confirmDialog({ title: 'hacomono との接続を解除しますか？', body: '<p>契約の自動反映・シフトの読み込み・予約の連携が止まります。もう一度「hacomono とつなぐ」を押せば元に戻せます。</p>', ok: '解除する' }))) return;
+    try { await callFunction('hacomono-oauth', { action: 'disconnect' }); toast('接続を解除しました'); } catch (e) { toast(e.message, true); }
+    render();
+  },
   'haco-load-plans': async (el) => {
     el.disabled = true; el.textContent = '読み込み中…';
     try { const r = await callFunction('hacomono-sync', { mode: 'plans' }); state.hacoPlans = r.plans || []; toast(`${state.hacoPlans.length}件のプランを読み込みました`); }

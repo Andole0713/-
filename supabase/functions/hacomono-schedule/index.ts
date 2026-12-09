@@ -5,10 +5,11 @@
 //   1. スタッフの画面で登録した A・B のスタッフコード（IN0001 など）を、hacomono のスタッフID に直す
 //   2. 今日から受付の最後の日（20日からは翌月末）まで、1日ずつスケジュールを読む
 //   3. A・B のどちらかが出勤していて空いている :55 を、プロ・コーチごとに書く
-// 必要な環境変数：HACOMONO_BRAND・HACOMONO_API_TOKEN・CRON_SECRET・SITE_URL（任意：HACOMONO_STUDIO_ID）
+// 必要な環境変数：HACOMONO_BRAND・HACOMONO_CLIENT_ID・HACOMONO_CLIENT_SECRET・CRON_SECRET・SITE_URL（任意：HACOMONO_STUDIO_ID）
 // デプロイ：supabase functions deploy hacomono-schedule --no-verify-jwt（呼び出し元はこの中で確認する）
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { HacomonoClient, jstToday } from "../_shared/hacomono.ts";
+import { jstToday } from "../_shared/hacomono.ts";
+import { connectClient } from "../_shared/hacomono_auth.ts";
 import { availabilityForDay, type Coach } from "../_shared/hacomono_schedule.ts";
 
 const JOB = "hacomono-schedule";
@@ -46,8 +47,8 @@ function addDay(d: string, n: number): string {
 }
 
 async function run(): Promise<{ days: number; slots: number; coaches: number; unknown: string[] }> {
-  if (!env("HACOMONO_BRAND") || !env("HACOMONO_API_TOKEN")) throw new Error("hacomono の接続情報（HACOMONO_BRAND・HACOMONO_API_TOKEN）がまだ設定されていません");
-  const c = new HacomonoClient(env("HACOMONO_BRAND"), env("HACOMONO_API_TOKEN"));
+  // スタッフ画面の「hacomono とつなぐ」で受け取った鍵を使う（期限が近ければ延長する。15分ごとに動くので、鍵は切れない）
+  const c = await connectClient(db, env);
   const studioId = Number(env("HACOMONO_STUDIO_ID")) || undefined;
 
   // 1. スタッフコード → スタッフID
