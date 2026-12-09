@@ -12,6 +12,7 @@ on:
     paths:
       - 'supabase/functions/**'
       - 'supabase/config.toml'
+      - '.github/workflows/deploy-functions.yml'
   workflow_dispatch:
 
 permissions:
@@ -39,4 +40,5 @@ jobs:
           version: latest
       - name: すべての Edge Functions をデプロイ
         if: ${{ env.SUPABASE_ACCESS_TOKEN != '' }}
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --use-api
+        # 自動実行なので、「デプロイしてよいか」の確認は --yes で済ませる
+        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --use-api --yes
