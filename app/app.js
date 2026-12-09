@@ -4836,18 +4836,14 @@ async function viewSurvey() {
   </div>` + (isActive(state.profile) && !required ? memberNav('menu') : '');
 }
 
-// ホームに出すお願いカード（アンケート・すすめたい度・退会理由）。新しい記録の SQL が未実行なら出さない
+// ホームに出すお願いカード（いまは退会理由だけ）。新しい記録の SQL が未実行なら出さない
 async function loadAsks(p) {
-  const month = monthKey();
-  const [survey, nps, exits] = await Promise.all([
-    sb.from('member_survey').select('member_id').eq('member_id', p.id).maybeSingle(),
-    sb.from('nps_responses').select('score').eq('member_id', p.id).eq('month', month).maybeSingle(),
-    p.cancel_at ? sb.from('exit_reasons').select('id').eq('member_id', p.id).limit(1) : Promise.resolve({ data: [] }),
-  ]);
+  const exits = p.cancel_at ? await sb.from('exit_reasons').select('id').eq('member_id', p.id).limit(1).then((r) => r, () => ({ error: true })) : { data: [] };
   return {
     // アンケートは使い方ガイドのあとに1回だけ出す（ホームには出さない。答えたい人はアカウントから答えられる）
     survey: false,
-    nps: !nps.error && !nps.data && local.get('atg-nps-skip') !== month && !p.cancel_at && daysAgo(p.created_at) >= 30,
+    // 「友だちにすすめたいか（すすめたい度）」は、ホームがごちゃごちゃするので聞かない
+    nps: false,
     exit: !!p.cancel_at && !exits.error && !(exits.data || []).length && !local.get('atg-exit-hide'),
   };
 }
