@@ -1,4 +1,8 @@
 # main に変更が入るたびに、サイトを GitHub Pages へ自動で公開する
+#   「準備（build）」と「公開（deploy）」を2段階に分ける（GitHub の公式の形）。
+#   1つの段階でまとめて行うと、準備したファイルを公開のときに見つけられずに失敗することがあったため。
+#   失敗したときは、同じ回の「再実行」ではなく、Actions の画面の「Run workflow」で新しく動かす
+#   （再実行すると、前の回のファイルと2つになって止まることがある）
 name: Deploy site to GitHub Pages
 
 on:
@@ -16,16 +20,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
