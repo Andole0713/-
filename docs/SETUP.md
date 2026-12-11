@@ -284,6 +284,21 @@ Web で解約・解約の取り消し・契約終了があると、管理画面�
 
 途中の変更：月の入れ替え（↑↓）、「この月から後ろを1か月ずらす」（休会などで延期するとき）、月の追加・削除、公開日を待たずに今すぐ公開、がいつでもできます。会員には、まだ公開前の月はテーマだけが見え、ドリルの中身は公開日まで見えません。
 
+## 8.3 新しい Supabase プロジェクトで最初から準備するとき
+
+これまでの SQL（`supabase/migrations/`）を1本にまとめた `supabase/setup_all.sql` を使います（元の SQL を直したら `python3 scripts/build_setup_all.py` で作り直す）。
+
+1. Supabase でプロジェクトを作る（地域：Northeast Asia (Tokyo)。「新しいテーブルにAPIアクセスを自動で付与する」に✓、「RLS を自動的に有効化する」は付けない）
+2. SQL Editor で `supabase/setup_all.sql` の中身をすべて実行する（新しいプロジェクトで1回だけ）
+3. Authentication → URL Configuration
+   - Site URL：`https://andole0713.github.io/-/app/`
+   - Redirect URLs：`https://andole0713.github.io/-/app/**`
+4. `app/config.js` の `SUPABASE_URL`・`SUPABASE_ANON_KEY`（公開可能なキー）と、`.github/workflows/deploy-functions.yml` の `SUPABASE_PROJECT_REF` を新しいプロジェクトのものにする
+5. アプリで自分のアカウントを登録し、SQL Editor でスタッフにする：`update public.profiles set role = 'admin' where email = '<自分のメールアドレス>';`
+6. 新しいプロジェクトのオーナーのアカウントで Access Token を発行し、GitHub の `SUPABASE_ACCESS_TOKEN` を入れ替える（8.4）
+7. Secrets（CRON_SECRET・SITE_URL・hacomono の値など）を入れ直し、定期実行（cron.schedule）の URL も新しいプロジェクトのものにする
+8. hacomono の開発アプリケーションの「リダイレクトURL」を `https://<新しいプロジェクトID>.supabase.co/functions/v1/hacomono-oauth` に変える
+
 ## 8.4 サーバーの処理（Edge Functions）の自動デプロイ
 
 main に `supabase/functions` の変更がマージされるたびに、GitHub Actions（`.github/workflows/deploy-functions.yml`）が Supabase へ自動でデプロイします。パソコンでコマンドを打つ必要はありません。

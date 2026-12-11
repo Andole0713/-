@@ -1,10 +1,10 @@
 // ===== 会員サイトの設定 =====
 // Supabase の「Project Settings → API」に表示される値を貼り付けてください。
-// anon key は公開して問題ない鍵です（データはデータベース側の RLS で守られています）。
+// 公開可能なキー（Publishable key・sb_publishable_…）／anon key は公開して問題ない鍵です（データはデータベース側の RLS で守られています）。
 // service_role key は絶対にここへ書かないでください。
 
-export const SUPABASE_URL = 'https://xputqvfiowxbwnhagjop.supabase.co';
-export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhwdXRxdmZpb3d4YnduaGFnam9wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEwNzMxOTAsImV4cCI6MjEwNjY0OTE5MH0.BKsCv6AEVNWINJGme8Z7iBfUMzqfUEKsSq42-Zsow-A';
+export const SUPABASE_URL = 'https://rcpstusjlbuullxdazwv.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_zuPcEbhXoeNLaG7vpze1IQ_Qi5Uvj7n'; // 公開可能なキー（Publishable key）
 
 export const SCHOOL_NAME = 'All Time Golf';
 
