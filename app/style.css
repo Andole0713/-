@@ -2462,3 +2462,27 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .wiz-use{margin:10px 0 0;padding:8px 12px;border-radius:10px;background:var(--paper-2);font-size:13.5px;font-weight:700;text-align:center}
 .cr-note{display:block;font-size:11px;line-height:1.4;color:var(--muted);margin-top:2px}
 .haco-connect-btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
+
+/* ドリル集：番号・お手本・お気に入り・対応表 */
+.drill-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.drill-card-head h3{margin:0}
+.drill-fav{flex:none;font-size:12px;padding:4px 10px;border-radius:999px;background:transparent;border:1px solid var(--gold-line);color:inherit;min-height:32px}
+.drill-fav.on{background:rgba(200,169,106,.18);border-color:var(--gold);font-weight:700}
+.drill-code{display:inline-block;font-size:11px;padding:1px 8px;border-radius:6px;background:rgba(200,169,106,.16);border:1px solid var(--gold-line);margin:4px 6px 4px 0;font-family:var(--latin, inherit);letter-spacing:.03em}
+.drill-clip{position:relative}
+.drill-clip .dc-label{position:absolute;top:8px;left:8px;z-index:1;font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff}
+.drill-long{margin:8px 0}
+.drill-long summary{cursor:pointer;font-size:14px;padding:6px 0;font-weight:700}
+.drill-code-row{display:flex;gap:10px}
+.drill-code-row>span{flex:1;min-width:0}
+.fav-empty{margin:0 0 12px}
+.drill-map-link{display:flex;flex-direction:column;gap:2px;text-decoration:none;margin-bottom:12px}
+.dm-group h3{margin:0 0 6px}
+.dm-row{padding:8px 0;border-top:1px solid var(--gold-line)}
+.dm-row:first-of-type{border-top:0}
+.dm-d{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.dm-chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--gold-line);text-decoration:none;color:inherit}
+.dm-chip.img{border-color:var(--gold);font-weight:700}
+.drill-opt.focus-off,.form label.drill-opt.focus-off{display:none}
+.drill-opt.focus-hit{outline:1px solid var(--gold)}
+#focus-pick{margin-bottom:6px}

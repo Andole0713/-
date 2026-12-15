@@ -321,7 +321,7 @@ async function signedVideoUrls(subs) {
 
 // コーチの解説動画（アプリで作った、音声と線入りの動画）の再生用リンク
 const LESSON_VIDEO_BUCKET = 'lesson-videos';
-const COACH_VIDEO_RETENTION_LABEL = '6か月'; // 解説動画はレッスンを送ってから半年で自動削除
+const COACH_VIDEO_RETENTION_LABEL = '3か月'; // 解説動画はレッスンを送ってから3か月で自動削除（お気に入り3つまでは残す）
 async function coachVideoUrl(l) {
   if (!l?.coach_video_path || l.coach_video_deleted_at) return '';
   const { data } = await sb.storage.from(LESSON_VIDEO_BUCKET).createSignedUrl(l.coach_video_path, 3600);
@@ -349,24 +349,51 @@ const videoTools = () => `<div class="vid-tools" role="group" aria-label="再生
 
 // ---------- ドリル動画（コーチが作る「ドリル集」。契約中はずっと見られる） ----------
 const DRILL_BUCKET = 'drill-videos';
+// ドリルの種類（対応表の列）。20261203000000_drill_library.sql を実行すると使える
+const DRILL_KINDS = [['image', 'イメージ'], ['tool', '道具'], ['home', '家トレ'], ['towel', 'タオル'], ['body', '体だけ'], ['approach', 'アプローチ'], ['other', 'そのほか']];
+const drillKindLabel = (k) => (DRILL_KINDS.find(([v]) => v === k) || [, ''])[1];
+const drillCodeBadge = (d) => {
+  const t = [d.code, d.kind && d.kind !== 'other' ? drillKindLabel(d.kind) : ''].filter(Boolean).join('・');
+  return t ? `<span class="drill-code">${esc(t)}</span>` : '';
+};
+const DRILL_FAV_MAX = 5;
+// 会員のお気に入りのドリル（5つまで）。設定前（表がない）なら null
+async function loadDrillFavs(memberId) {
+  return sb.from('drill_favorites').select('drill_id').eq('member_id', memberId)
+    .then((r) => (r.error ? null : new Set((r.data || []).map((x) => x.drill_id))), () => null);
+}
 async function signedDrillUrls(drills) {
-  const paths = drills.filter((d) => d?.video_path).map((d) => d.video_path);
+  const paths = drills.filter(Boolean).flatMap((d) => [d.video_path, d.clip_path]).filter(Boolean);
   if (!paths.length) return {};
   const { data, error } = await sb.storage.from(DRILL_BUCKET).createSignedUrls([...new Set(paths)], 3600);
   if (error) throw error;
   return Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
 }
+// ドリルの動画：お手本（短い・くり返し再生）があれば先に出し、長い解説は「解説を見る」で開く
+// （長い解説は開くまで読み込まない＝通信量を節約）
 function drillMedia(d, urls) {
-  if (d.video_path) {
-    const url = urls[d.video_path];
-    return url ? `<video class="swing-video" src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>`
-      : '<p class="muted small">動画を読み込めませんでした。ページを再読み込みしてください。</p>';
-  }
-  return d.video_url ? videoEmbed(d.video_url) : '';
+  const longVideo = (preload) => {
+    if (d.video_path) {
+      const url = urls[d.video_path];
+      return url ? `<video class="swing-video" src="${esc(url)}#t=0.1" controls playsinline preload="${preload}"></video>`
+        : '<p class="muted small">動画を読み込めませんでした。ページを再読み込みしてください。</p>';
+    }
+    return d.video_url ? videoEmbed(d.video_url) : '';
+  };
+  const clip = d.clip_path && urls[d.clip_path];
+  if (!clip) return longVideo('metadata');
+  const long = longVideo('none');
+  return `<div class="drill-clip"><span class="dc-label">お手本</span>
+      <video class="swing-video" src="${esc(clip)}#t=0.1" controls loop muted playsinline preload="metadata"></video></div>
+    ${long ? `<details class="drill-long"><summary>解説を見る（長い動画）</summary>${long}</details>` : ''}`;
 }
 function drillCard(d, urls, extra = '') {
+  // お気に入り（会員のページで state.drillFavs を読み込んであるときだけ）
+  const favOn = state.drillFavs?.has?.(d.id);
+  const fav = state.drillFavs && state.profile?.role !== 'admin'
+    ? `<button type="button" class="drill-fav${favOn ? ' on' : ''}" data-action="drill-fav" data-id="${d.id}" aria-pressed="${!!favOn}">${favOn ? '★ お気に入り' : '☆ お気に入り'}</button>` : '';
   return `<article class="drill-card">
-    <h3>${esc(d.title)}</h3>${tagPills(d.tags)}
+    <div class="drill-card-head"><h3>${esc(d.title)}</h3>${fav}</div>${drillCodeBadge(d)}${tagPills(d.tags)}
     ${d.description ? `<p class="pre">${esc(d.description)}</p>` : ''}
     ${drillMedia(d, urls)}
     ${DRILL_INFO.filter(([n, , , , member]) => member && d[n]).map(([n, label]) => `<div class="drill-info-row"><b>${label}</b><p class="pre">${esc(d[n])}</p></div>`).join('')}${extra}
@@ -414,7 +441,7 @@ function applyDrillFilter() {
 const tagChecks = (name, selected = []) => `<div class="tag-groups pick">${DRILL_TAGS.map(([g, list]) => `<div class="tag-group"><span>${g}</span><div>${list.map((t) => `<label class="tag-check"><input type="checkbox" name="${name}" value="${esc(t)}"${selected.includes(t) ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></div>`).join('')}</div>`;
 
 // 管理者：ドリル（動画ファイル または YouTube）を1件追加して、その id を返す
-async function createDrill({ title, description, file, url, tags = [], info = {} }, onProgress) {
+async function createDrill({ title, description, file, url, tags = [], info = {}, clip = null, code = '', kind = 'other' }, onProgress) {
   if (!title) throw new Error('ドリル名を入力してください');
   let video_path = null; let video_url = null;
   if (file) {
@@ -427,7 +454,16 @@ async function createDrill({ title, description, file, url, tags = [], info = {}
   } else {
     throw new Error('ドリルの動画ファイルを選ぶか、YouTube のリンクを入力してください');
   }
-  const row = await must(sb.from('drills').insert({ title, description, video_path, video_url, ...(tags.length ? { tags } : {}), ...info }).select('id').single());
+  if (code && !/^[A-Z]{1,3}-[0-9]{1,4}$/.test(code)) throw new Error('番号は「D-001」のように入力してください');
+  let clip_path = null;
+  if (clip) {
+    if (clip.type && !clip.type.startsWith('video/')) throw new Error('お手本は動画ファイルを選んでください');
+    clip_path = `drills/${videoFileName(clip)}`;
+    await uploadVideo(clip, clip_path, onProgress, DRILL_BUCKET);
+  }
+  // 番号・種類・お手本は、データベースの設定（20261203000000_drill_library.sql）のあとで使える
+  const lib = { ...(code ? { code } : {}), ...(kind && kind !== 'other' ? { kind } : {}), ...(clip_path ? { clip_path } : {}) };
+  const row = await must(sb.from('drills').insert({ title, description, video_path, video_url, ...(tags.length ? { tags } : {}), ...info, ...lib }).select('id').single());
   if (Object.keys(info).length) await saveDrillRevision(row.id, { title, description, ...info });
   return row.id;
 }
@@ -451,7 +487,11 @@ const saveDrillRevision = (id, d) => sb.from('drill_revisions').insert({ drill_i
 function drillFields(prefix, info = false) {
   return `<label for="${prefix}title">ドリル名</label><input id="${prefix}title" name="${prefix}title" maxlength="100" placeholder="例：左足踏み込みドリル">
     <label for="${prefix}desc">説明（任意）</label><textarea id="${prefix}desc" name="${prefix}desc" rows="3" maxlength="1000" placeholder="例：トップで一瞬止めてから、左足を踏み込んで切り返します。10回×2セット"></textarea>
-    <label for="${prefix}file">動画ファイル</label><input id="${prefix}file" name="${prefix}file" type="file" accept="video/*">
+    <div class="drill-code-row"><span><label for="${prefix}code">番号（任意）</label><input id="${prefix}code" name="${prefix}code" maxlength="10" placeholder="例：D-001" autocapitalize="characters"></span>
+      <span><label for="${prefix}kind">種類</label><select id="${prefix}kind" name="${prefix}kind">${DRILL_KINDS.map(([v, l]) => `<option value="${v}"${v === 'other' ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>
+    <label for="${prefix}file">動画ファイル（長い解説）</label><input id="${prefix}file" name="${prefix}file" type="file" accept="video/*">
+    <label for="${prefix}clip">お手本の動画（15〜30秒・任意）</label><input id="${prefix}clip" name="${prefix}clip" type="file" accept="video/*">
+    <p class="muted small" style="margin:2px 0 0">お手本は、長い解説から動きの部分だけを切り出したものです。会員はお手本をくり返し見て、長い解説は「解説を見る」で開きます。</p>
     <div class="ed-entry"><button type="button" class="btn-sm btn-sub" data-action="ed-open" data-prefix="${prefix}">🎬 動画を編集して作る</button><span class="muted small">撮った動画にテロップ・線・ナレーション・BGM を入れて、ここに付けます（パソコン向け）</span></div>
     <p class="ed-status small hidden" id="${prefix}edstatus" aria-live="polite"></p>
     <label for="${prefix}url">または YouTube のリンク</label><input id="${prefix}url" name="${prefix}url" type="url" placeholder="https://youtu.be/...">
@@ -463,6 +503,7 @@ function drillFromForm(f, prefix) {
   return {
     title: f[`${prefix}title`].value.trim(), description: f[`${prefix}desc`].value.trim(),
     file: f[`${prefix}file`].files[0] || null, url: f[`${prefix}url`].value.trim(),
+    clip: f[`${prefix}clip`]?.files[0] || null, code: (f[`${prefix}code`]?.value || '').trim().toUpperCase(), kind: f[`${prefix}kind`]?.value || 'other',
     tags: [...f.querySelectorAll(`input[name="${prefix}tag"]:checked`)].map((i) => i.value),
     info: drillInfoOf(f, prefix),
   };
@@ -2067,6 +2108,9 @@ async function viewLesson(id, back = 'history') {
     <div class="blk" style="--o:1">
     ${l.video_url || hasCv ? `<section class="card lesson-sec" id="ls-video">${secTitle('▶', 'コーチの解説動画')}
         ${cvUrl ? coachVideoTag(cvUrl) : hasCv ? `<p class="muted small">保存期間（${COACH_VIDEO_RETENTION_LABEL}）を過ぎたため、解説動画は削除されました。下の文章のフィードバックはいつでも見られます。</p>` : ''}
+        ${mine && cvUrl && 'coach_video_favorite_at' in l ? `<div class="fav-row">${l.coach_video_favorite_at
+          ? `<button type="button" class="btn-sm fav-btn on" data-action="cv-fav" data-id="${l.id}" data-on="0">★ お気に入り中</button><span class="muted small">お気に入りの解説動画は、${COACH_VIDEO_RETENTION_LABEL}たっても消えません</span>`
+          : `<button type="button" class="btn-sm fav-btn" data-action="cv-fav" data-id="${l.id}" data-on="1">☆ お気に入りにする</button><span class="muted small">解説動画は${COACH_VIDEO_RETENTION_LABEL}で消えます。お気に入りにすると残ります（3つまで）</span>`}</div>` : ''}
         ${l.video_url ? videoEmbed(l.video_url) : ''}</section>` : ''}
     </div>
     <div class="blk" style="--o:2">
@@ -2519,7 +2563,7 @@ async function viewMemberDrills() {
   const p = state.profile;
   // まとめて同時に取りに行く（練習した日・ふり返り・ゴールは、ロードマップがなければ空のまま）
   const ok = (q) => q.then((r) => (r.error ? [] : r.data || []), () => []);
-  const [rows, roadmap, practice, reflections, goals] = await Promise.all([
+  const [rows, roadmap, practice, reflections, goals, favIds] = await Promise.all([
     must(sb.from('lesson_drills')
       .select('sort_order, drills(*), lessons!inner(id, title, lesson_date, member_id)')
       .eq('lessons.member_id', p.id)),
@@ -2527,7 +2571,10 @@ async function viewMemberDrills() {
     ok(sb.from('roadmap_practice').select('item_id, practiced_on').eq('member_id', p.id)),
     ok(sb.from('roadmap_reflections').select('item_id, body').eq('member_id', p.id)),
     ok(sb.from('roadmap_goals').select('goal').eq('member_id', p.id)),
+    loadDrillFavs(p.id),
   ]);
+  state.drillFavs = favIds; // null＝お気に入りの設定前（ボタンを出さない）
+  const favDrills = favIds?.size ? await sb.from('drills').select('*').in('id', [...favIds]).then((r) => r.data || [], () => []) : [];
   // 同じドリルが何度か届いた場合は、いちばん新しいレッスンにまとめる
   const byDrill = new Map();
   rows.filter((r) => r.drills).sort((a, b) => (a.lessons.lesson_date < b.lessons.lesson_date ? 1 : -1))
@@ -2535,13 +2582,16 @@ async function viewMemberDrills() {
   const list = [...byDrill.values()];
   // 動画の再生リンクと、見たので既読にする処理（今回の表示では NEW を出したまま）を同時に
   const [urls] = await Promise.all([
-    signedDrillUrls([...list.map((r) => r.drills), ...roadmap.filter(rmOpen).map((r) => r.drills)]),
+    signedDrillUrls([...favDrills, ...list.map((r) => r.drills), ...roadmap.filter(rmOpen).map((r) => r.drills)]),
     roadmap.some((r) => rmOpen(r) && !r.seen_at)
       ? sb.rpc('mark_roadmap_seen').then(({ error }) => { if (!error) state.drillUnread = 0; }, () => {}) : null,
   ]);
   return header('ドリル') + `<div class="content wide">
     <p class="page-lead">毎月の練習メニュー（ドリル）と、1年間の練習計画（ロードマップ）です。練習したら記録しましょう。</p>
     ${glossaryLink()}
+    ${favIds ? `<div class="section-title"><div><div class="eyebrow">Favorites</div><h2>★ お気に入りのドリル <small class="muted">${favIds.size}/${DRILL_FAV_MAX}</small></h2></div></div>
+      ${favDrills.length ? `<div class="drill-list fav-drills">${favDrills.map((d) => drillCard(d, urls)).join('')}</div>`
+        : `<p class="muted small fav-empty">よく見るドリルの「☆ お気に入り」を押すと、ここにまとまります（${DRILL_FAV_MAX}つまで）。</p>`}` : ''}
     ${roadmapView(roadmap, urls, { practice, reflections, goal: goals[0]?.goal || p.goal })}
     <div class="section-title"><div><div class="eyebrow">From Lessons</div><h2>レッスンで届いたドリル</h2></div></div>
     ${list.length ? `<div class="drill-list">${list.map((r) => drillCard(r.drills, urls,
@@ -3597,6 +3647,7 @@ async function viewDrills() {
   const used = links.reduce((m, x) => m.set(x.drill_id, (m.get(x.drill_id) || 0) + 1), new Map());
   return header('ドリル集') + `<div class="content">
     <p class="muted small" style="margin:0 0 8px">ここに登録したドリルは、レッスン作成画面の「ドリル動画」の欄にチェックで選べるようになり、会員に送れます。同じドリルを何人にでも使い回せるので、保存容量を節約できます。</p>
+    <a class="card link drill-map-link" href="#/admin/drill-map"><b>🗂 ドリル対応表（評価項目 → ドリル）</b><span class="muted small">評価項目（F番号）ごとに、どのドリルを出すかを決めます。レッスン作成で項目を選ぶと、そのドリルだけにしぼれます</span></a>
     <details class="card add-drill"${drills.length ? '' : ' open'}><summary><b>＋ 新しいドリルを登録</b></summary>
       ${infoOk ? '' : '<div class="notice">「どんな悩みに使うか」「練習方法」などの項目を使うには、データベースの設定（20261111000000_chart_drill_details.sql）を実行してください。</div>'}
       <form class="form" data-form="drill-new">${drillFields('nd_', infoOk)}
@@ -3605,11 +3656,46 @@ async function viewDrills() {
     <div class="section-title"><h2>登録済み（${drills.length}件）</h2></div>
     ${drills.length ? drillFilter(drills) : ''}
     ${drills.map((d) => `<a class="card link drill-row" href="#/admin/drill/${d.id}" ${drillSearchAttrs(d)}>
-        <div class="grow"><b>${esc(d.title)}</b>${tagPills(d.tags)}
+        <div class="grow"><b>${esc(d.title)}</b>${drillCodeBadge(d)}${tagPills(d.tags)}
           ${d.use_for ? `<div class="small drill-usefor">悩み：${esc(d.use_for)}</div>` : ''}
-          <div class="muted small">${d.video_path ? '動画ファイル' : 'YouTube'}・${used.get(d.id) || 0}件のレッスンで使用・${d.updated_at && d.updated_at.slice(0, 10) !== d.created_at.slice(0, 10) ? `更新 ${fmtDate(d.updated_at)}` : fmtDate(d.created_at)}</div></div>
+          <div class="muted small">${d.video_path ? '動画ファイル' : 'YouTube'}${d.clip_path ? '＋お手本' : ''}・${used.get(d.id) || 0}件のレッスンで使用・${d.updated_at && d.updated_at.slice(0, 10) !== d.created_at.slice(0, 10) ? `更新 ${fmtDate(d.updated_at)}` : fmtDate(d.created_at)}</div></div>
         <span class="drill-go" aria-hidden="true">›</span>
       </a>`).join('') || '<div class="empty">まだドリルはありません</div>'}
+  </div>` + adminNav('admin/drills');
+}
+
+// ドリル対応表：評価項目（F番号）ごとに、出すドリル（D・H・T・B・A番号）を決める
+// 表計算ソフトの表をそのまま貼り付けて取り込める（仮の形。ドリルの撮影が進んだら運用に合わせて直す）
+async function viewDrillMap() {
+  const soft = (q) => q.then((r) => (r.error ? null : r.data || []), () => null);
+  const [focus, links, drills] = await Promise.all([
+    soft(sb.from('drill_focus').select('*').order('sort').order('code')),
+    soft(sb.from('drill_focus_links').select('focus_code, drill_id')),
+    must(sb.from('drills').select('id, title, code, kind').order('code')),
+  ]);
+  const back = 'admin/drills';
+  if (!focus || !links) return header('ドリル対応表', back) + `<div class="content"><div class="notice">ドリル対応表を使うには、データベースの設定（20261203000000_drill_library.sql）を実行してください。</div></div>` + adminNav('admin/drills');
+  const byId = new Map(drills.map((d) => [d.id, d]));
+  const linked = links.reduce((m, x) => m.set(x.focus_code, [...(m.get(x.focus_code) || []), byId.get(x.drill_id)].filter(Boolean)), new Map());
+  const groups = focus.reduce((m, f) => m.set(f.position || '（ポジションなし）', [...(m.get(f.position || '（ポジションなし）') || []), f]), new Map());
+  const noCode = drills.filter((d) => !d.code).length;
+  return header('ドリル対応表', back) + `<div class="content">
+    <p class="muted small" style="margin:0 0 8px">評価項目（F番号）ごとに出すドリルを決めておくと、レッスン作成画面で項目を選ぶだけで、そのドリルにしぼれます。<b>イメージドリル</b>がある場合は先に出ます。</p>
+    ${noCode ? `<div class="notice">番号がついていないドリルが <b>${noCode}件</b> あります。対応表で使うには、ドリルの編集画面で番号（例：D-001）をつけてください。</div>` : ''}
+    <details class="card"${focus.length ? '' : ' open'}><summary><b>表を貼り付けて取り込む</b></summary>
+      <form class="form" data-form="drill-map-import">
+        <label for="dm-focus">評価項目（1行に1つ：番号, ポジション, 項目名, キーワード）</label>
+        <textarea id="dm-focus" name="focus" rows="5" placeholder="F-001, P1, アドレスで前傾が浅い, 前傾&#10;F-002, P2, テークバックでフェースが開く, フェース"></textarea>
+        <label for="dm-links">対応（1行に1つ：評価項目の番号, ドリルの番号, ドリルの番号…）</label>
+        <textarea id="dm-links" name="links" rows="5" placeholder="F-001, D-001, D-041, H-003&#10;F-002, D-002"></textarea>
+        <p class="muted small" style="margin:4px 0 0">区切りはカンマ・タブ（表計算ソフトからのコピー）どちらでも大丈夫です。同じ評価項目の番号は上書きされます。対応の行は、その評価項目のドリルを入れ替えます。</p>
+        <button class="btn-block" type="submit">取り込む</button></form>
+    </details>
+    <div class="section-title"><h2>評価項目（${focus.length}件）</h2></div>
+    ${[...groups].map(([pos, list]) => `<section class="card dm-group"><h3>${esc(pos)}</h3>
+      ${list.map((f) => `<div class="dm-row"><div class="dm-f"><span class="drill-code">${esc(f.code)}</span> <b>${esc(f.title)}</b>${f.keyword ? `<small class="muted">（${esc(f.keyword)}）</small>` : ''}</div>
+        <div class="dm-d">${(linked.get(f.code) || []).sort((a, b) => (a.kind === 'image' ? -1 : 0) - (b.kind === 'image' ? -1 : 0)).map((d) => `<a class="dm-chip${d.kind === 'image' ? ' img' : ''}" href="#/admin/drill/${d.id}">${esc(d.code)} ${esc(d.title)}</a>`).join('') || '<span class="muted small">まだドリルがありません</span>'}</div></div>`).join('')}
+    </section>`).join('') || '<div class="empty">まだ評価項目がありません。上の「表を貼り付けて取り込む」から入れてください。</div>'}
   </div>` + adminNav('admin/drills');
 }
 
@@ -3647,10 +3733,13 @@ async function viewDrillDetail(id) {
         <p class="small"><b>${esc(v.title)}</b></p>${v.description ? `<p class="pre small">${esc(v.description)}</p>` : ''}
         ${DRILL_INFO.filter(([n]) => v[n]).map(([n, label]) => `<p class="small"><span class="muted">${label}：</span>${esc(v[n])}</p>`).join('')}</details>`).join('')}</div>` : ''}
   </div><div class="col-side">
-    <form class="card form" data-form="drill-edit" data-id="${d.id}">
+    <form class="card form" data-form="drill-edit" data-id="${d.id}" data-clip="${esc(d.clip_path || '')}">
       <b>ドリルを編集</b>
       <label for="de-title">ドリル名</label><input id="de-title" name="title" maxlength="100" value="${esc(d.title)}" required>
       <label for="de-desc">説明</label><textarea id="de-desc" name="description" rows="4" maxlength="1000">${esc(d.description || '')}</textarea>
+      ${'kind' in d ? `<div class="drill-code-row"><span><label for="de-code">番号</label><input id="de-code" name="code" maxlength="10" value="${esc(d.code || '')}" placeholder="例：D-001" autocapitalize="characters"></span>
+        <span><label for="de-kind">種類</label><select id="de-kind" name="kind">${DRILL_KINDS.map(([v, l]) => `<option value="${v}"${(d.kind || 'other') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></span></div>
+      <label for="de-clip">お手本の動画（15〜30秒）${d.clip_path ? '<span class="muted">：登録済み（選ぶと差し替え）</span>' : ''}</label><input id="de-clip" name="clip" type="file" accept="video/*">` : ''}
       ${d.video_url ? `<label for="de-url">YouTube のリンク</label><input id="de-url" name="video_url" type="url" value="${esc(d.video_url)}" required>` : '<p class="muted small" style="margin:8px 0 0">動画ファイルを差し替えたいときは、新しいドリルとして登録してください。</p>'}
       <fieldset class="tag-field"><legend>区分（複数選べます）</legend>${tagChecks('tag', d.tags || [])}</fieldset>
       ${infoOk ? drillInfoInputs('de_', d) : '<p class="muted small">「どんな悩みに使うか」「練習方法」などの項目を使うには、データベースの設定（20261111000000_chart_drill_details.sql）を実行してください。</p>'}
@@ -5504,14 +5593,18 @@ async function viewLessonForm(route) {
     memberId = lesson.member_id;
     submission = lesson.submissions;
   }
-  const [member, urls, library, picked, tpls] = await Promise.all([
+  const softList = (q) => q.then((r) => (r.error ? [] : r.data || []), () => []);
+  const [member, urls, library, picked, tpls, focusList, focusLinks] = await Promise.all([
     must(sb.from('profiles').select('id, name').eq('id', memberId).maybeSingle()),
     signedVideoUrls([submission]),
     must(sb.from('drills').select('*').order('created_at', { ascending: false })),
     lesson.id ? must(sb.from('lesson_drills').select('drill_id').eq('lesson_id', lesson.id)) : [],
     sb.from('lesson_templates').select('id, field, title, body').order('title').then((r) => r.data || []),
+    softList(sb.from('drill_focus').select('code, position, title').order('sort').order('code')),
+    softList(sb.from('drill_focus_links').select('focus_code, drill_id')),
   ]);
   lessonTemplates = tpls;
+  const focusOf = focusLinks.reduce((m, x) => m.set(x.drill_id, [...(m.get(x.drill_id) || []), x.focus_code]), new Map());
   const pickedIds = new Set(picked.map((x) => x.drill_id));
   const back = `admin/member/${memberId}/lesson`;
   // 書きかけがあれば復元する
@@ -5556,10 +5649,12 @@ async function viewLessonForm(route) {
       <label for="video_url">コーチの解説動画（YouTube・任意）</label><input id="video_url" name="video_url" type="url" value="${esc(lesson.video_url || '')}" placeholder="https://youtu.be/...">
       <fieldset class="drill-pick"><legend>ドリル動画（任意）</legend>
         <div class="between small"><span>ドリル集から選ぶ（<b>${library.length}</b>件）</span><span class="drill-count" id="drill-count" aria-live="polite">選択中 <b>${pickedIds.size}</b>件</span></div>
-        ${library.length ? `${drillFilter(library)}
-        <div class="drill-options">${library.map((d) => `<label class="drill-opt" ${drillSearchAttrs(d)}>
+        ${library.length ? `${focusList.length ? `<label class="small" for="focus-pick">評価項目でしぼる（ドリル対応表）</label>
+        <select id="focus-pick" data-focus-pick><option value="">しぼらない（すべて）</option>${focusList.map((x) => `<option value="${esc(x.code)}">${esc(x.code)}${x.position ? `・${esc(x.position)}` : ''}　${esc(x.title)}</option>`).join('')}</select>` : ''}
+        ${drillFilter(library)}
+        <div class="drill-options">${library.map((d) => `<label class="drill-opt" ${drillSearchAttrs(d)} data-focus="${esc((focusOf.get(d.id) || []).join(' '))}" data-kind="${esc(d.kind || '')}">
             <input type="checkbox" name="drill" value="${d.id}"${pickedIds.has(d.id) ? ' checked' : ''}>
-            <span class="grow"><b>${esc(d.title)}</b>${tagPills(d.tags)}${d.description ? `<small>${esc(d.description.split('\n')[0].slice(0, 40))}</small>` : ''}</span>
+            <span class="grow"><b>${esc(d.title)}</b>${drillCodeBadge(d)}${tagPills(d.tags)}${d.description ? `<small>${esc(d.description.split('\n')[0].slice(0, 40))}</small>` : ''}</span>
             <span class="drill-type">${d.video_path ? '動画' : 'YouTube'}</span></label>`).join('')}</div>`
           : '<p class="muted small">まだドリル集にドリルがありません。下の「新しいドリルを登録して付ける」か、メニューの<a href="#/admin/drills">ドリル集</a>から登録できます。</p>'}
         <details class="add-drill"><summary>＋ 新しいドリルを登録して付ける</summary>${drillFields('ld_')}</details>
@@ -5694,6 +5789,7 @@ async function render() {
       if (r[1] === 'feedback') return paint(await viewFeedbackAdmin());
       if (r[1] === 'members') { paint(await viewMembers()); applyMemberFilter(); return; }
       if (r[1] === 'drills') return paint(await viewDrills());
+      if (r[1] === 'drill-map') return paint(await viewDrillMap());
       if (r[1] === 'drill' && r[2]) return paint(await viewDrillDetail(r[2]));
       if (r[1] === 'roadmap' && r[2]) return paint(await viewRoadmapEdit(r[2]));
       if (r[1] === 'member' && r[2]) return paint(await viewMemberDetail(r[2], r[3]));
@@ -6732,6 +6828,33 @@ const actions = {
     box.querySelectorAll('video').forEach((v) => { v.pause(); v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + Number(el.dataset.dir) / 30)); });
     box.querySelector('[data-action="cmp-play"]').textContent = '▶ 同時に再生';
   },
+  // ドリルのお気に入り（5つまで。動画はコピーせず、しおりだけを保存）
+  'drill-fav': async (el) => {
+    const id = el.dataset.id;
+    const favs = state.drillFavs;
+    if (!favs) return;
+    if (favs.has(id)) {
+      await must(sb.from('drill_favorites').delete().eq('member_id', state.profile.id).eq('drill_id', id));
+      toast('お気に入りから外しました');
+    } else {
+      if (favs.size >= DRILL_FAV_MAX) { toast(`お気に入りのドリルは${DRILL_FAV_MAX}つまでです。ほかのドリルの★を外してから押してください`); return; }
+      await must(sb.from('drill_favorites').insert({ member_id: state.profile.id, drill_id: id }));
+      toast('★ お気に入りにしました（ドリルのページのいちばん上に出ます）');
+    }
+    render();
+  },
+  // コーチの解説動画のお気に入り（3つまで。お気に入りは3か月たっても消えない）
+  'cv-fav': async (el) => {
+    const on = el.dataset.on === '1';
+    if (!on) {
+      const ok = await confirmDialog({ title: 'お気に入りを外しますか？',
+        body: `<p>外すと、ふつうの解説動画と同じく<b>レッスンから${COACH_VIDEO_RETENTION_LABEL}</b>で自動で削除されます。すでに${COACH_VIDEO_RETENTION_LABEL}を過ぎていると、<b>近いうちに削除され、元に戻せません</b>。</p>`, ok: '外す' });
+      if (!ok) return;
+    }
+    const r = await sb.rpc('set_coach_video_favorite', { p_lesson: el.dataset.id, p_on: on });
+    if (r.error) throw new Error(r.error.message);
+    toast(on ? '★ お気に入りにしました（消えずに残ります）' : 'お気に入りを外しました'); render();
+  },
   // 見比べ：右に出す動画を切り替える
   // 送った動画のお気に入り（3つまで。お気に入りは3か月たっても消えない）
   'fav-on': async (el) => {
@@ -7376,6 +7499,17 @@ const forms = {
       tags: [...f.querySelectorAll('input[name="tag"]:checked')].map((i) => i.value),
     };
     if (!row.title) throw new Error('ドリル名を入力してください');
+    if (f.kind) {
+      const code = f.code.value.trim().toUpperCase();
+      if (code && !/^[A-Z]{1,3}-[0-9]{1,4}$/.test(code)) throw new Error('番号は「D-001」のように入力してください');
+      row.code = code || null; row.kind = f.kind.value;
+      const clip = f.clip.files[0];
+      if (clip) {
+        if (clip.type && !clip.type.startsWith('video/')) throw new Error('お手本は動画ファイルを選んでください');
+        row.clip_path = `drills/${videoFileName(clip)}`;
+        await uploadVideo(clip, row.clip_path, null, DRILL_BUCKET);
+      }
+    }
     if (f.video_url) {
       row.video_url = normalizeYoutube(f.video_url.value);
       if (!row.video_url) throw new Error('YouTube のリンクを入力してください');
@@ -7383,8 +7517,34 @@ const forms = {
     const info = drillInfoOf(f, 'de_');
     const more = Object.keys(info).length ? { ...info, updated_at: new Date().toISOString() } : {};
     await must(sb.from('drills').update({ ...row, ...more }).eq('id', f.dataset.id));
+    // お手本を差し替えたら、前のファイルは消す（容量の節約）
+    if (row.clip_path && f.dataset.clip) await sb.storage.from(DRILL_BUCKET).remove([f.dataset.clip]).catch(() => {});
     if (Object.keys(info).length) await saveDrillRevision(f.dataset.id, { ...row, ...info });
     toast('ドリルを保存しました'); render();
+  },
+  'drill-map-import': async (f) => {
+    const rows = (t) => t.split(/\r?\n/).map((l) => l.split(/[,\t、]/).map((x) => x.trim())).filter((c) => c[0]);
+    const focus = rows(f.focus.value); const links = rows(f.links.value);
+    if (!focus.length && !links.length) throw new Error('取り込む行を入力してください');
+    const codeOk = (c) => /^[A-Z]{1,3}-[0-9]{1,4}$/.test(c);
+    const bad = [...focus.map((c) => c[0]), ...links.flatMap((c) => c)].map((c) => c.toUpperCase()).filter((c) => !codeOk(c));
+    if (bad.length) throw new Error(`番号の形がちがいます：${bad.slice(0, 3).join('、')}（「F-001」「D-001」のように入力してください）`);
+    if (focus.length) {
+      const base = await sb.from('drill_focus').select('sort').order('sort', { ascending: false }).limit(1).then((r) => r.data?.[0]?.sort || 0);
+      await must(sb.from('drill_focus').upsert(focus.map((c, i) => ({ code: c[0].toUpperCase(), position: c[1] || null, title: c[2] || c[0].toUpperCase(), keyword: c[3] || null, sort: base + i + 1 })), { onConflict: 'code' }));
+    }
+    let missing = [];
+    if (links.length) {
+      const all = await must(sb.from('drills').select('id, code').not('code', 'is', null));
+      const byCode = new Map(all.map((d) => [d.code, d.id]));
+      for (const [fc, ...dcs] of links) {
+        const code = fc.toUpperCase();
+        const ids = dcs.map((c) => c.toUpperCase()).filter((c) => (byCode.has(c) ? true : (missing.push(c), false))).map((c) => byCode.get(c));
+        await must(sb.from('drill_focus_links').delete().eq('focus_code', code));
+        if (ids.length) await must(sb.from('drill_focus_links').insert([...new Set(ids)].map((drill_id) => ({ focus_code: code, drill_id }))));
+      }
+    }
+    toast(missing.length ? `取り込みました（見つからないドリル番号：${[...new Set(missing)].slice(0, 5).join('、')}）` : '取り込みました'); render();
   },
   'drill-new': async (f) => {
     await createDrill(drillFromForm(f, 'nd_'), drillProgress('nd_'));
@@ -7513,6 +7673,20 @@ document.addEventListener('click', (ev) => {
   setTimeout(() => { if (getRoute()[0] === 'plans') render(); }, 400);
 });
 document.addEventListener('change', (ev) => {
+  // レッスン作成：評価項目を選んだら、その項目のドリルだけにしぼる（イメージドリルを先に）
+  if (ev.target.matches?.('[data-focus-pick]')) {
+    const code = ev.target.value;
+    const box = ev.target.closest('fieldset')?.querySelector('.drill-options'); if (!box) return;
+    const opts = [...box.querySelectorAll('.drill-opt')];
+    opts.forEach((o) => {
+      const hit = !!code && o.dataset.focus.split(' ').includes(code);
+      o.classList.toggle('focus-off', !!code && !hit && !o.querySelector('input:checked'));
+      o.classList.toggle('focus-hit', hit);
+      o.style.order = hit ? (o.dataset.kind === 'image' ? -2 : -1) : '';
+    });
+    if (code && !opts.some((o) => o.classList.contains('focus-hit'))) toast('この評価項目には、まだドリルが登録されていません（ドリル対応表で追加できます）');
+    return;
+  }
   // アンケート：「文武遊ちゃんねる」を選んだら、演者を選ぶ欄を出す
   if (ev.target.name === 'referral' && ev.target.closest('form.survey')) {
     const box = ev.target.form.querySelector('.sv-partner'); if (box) box.hidden = ev.target.value !== 'bunbu';
