@@ -61,11 +61,11 @@ function onScroll() {
 window.addEventListener('scroll', onScroll, { passive: true });
 onScroll();
 
-// 統計用：どこから来たか（リンクの ?from=instagram など）と、表示・ボタンが押された回数を記録する
+// 統計用：どこから来たか（リンクの ?from=instagram など。広告の計測に合わせて ?src= でもよい）と、表示・ボタンが押された回数を記録する
 // 個人を特定する情報は送らない。記録できなくてもページはそのまま使える
 (() => {
   const safe = (f) => { try { return f(); } catch { return null; } };
-  const from = (new URLSearchParams(location.search).get('from') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  const from = (new URLSearchParams(location.search).get('from') || new URLSearchParams(location.search).get('src') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
   // はじめて来たときのきっかけを残す（会員登録したときに、アプリがこれを記録する）
   if (from && !safe(() => localStorage.getItem('atg-from'))) safe(() => localStorage.setItem('atg-from', JSON.stringify({ source: from, ts: Date.now() })));
   // 文武遊ちゃんねるの演者の専用リンク（?from=bunbu-コード）：アンケートでその演者を最初から選んだ状態にするため、最後に来たリンクを残す

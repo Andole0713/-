@@ -17,7 +17,7 @@ function requireEnv(name: string): string {
 const JOB = "purge-old-videos";
 const BUCKET = "swing-videos";
 const LESSON_BUCKET = "lesson-videos"; // コーチの解説動画（レッスンとして見返せるよう、半年で削除）
-const LESSON_RETENTION_MONTHS = 6;
+const LESSON_RETENTION_MONTHS = 3;   // コーチの解説動画は3か月（会員がお気に入りにしたもの＝3つまでは残す）
 const RETENTION_MONTHS = 3;
 const BATCH = 100;
 const DELETE_AFTER_DAYS = 30;
@@ -186,12 +186,12 @@ Deno.serve(async (req) => {
     failures.push(`古い動画の削除に失敗：${errText(e)}`);
   }
 
-  // 3. コーチの解説動画（レッスンを送ってから半年）
+  // 3. コーチの解説動画（レッスンを送ってから3か月。お気に入りにしたものは残す）
   try {
     const lessonCutoff = new Date();
     lessonCutoff.setMonth(lessonCutoff.getMonth() - LESSON_RETENTION_MONTHS);
     for (;;) {
-      const { data: rows, error } = await db
+      const base = () => db
         .from("lessons")
         .select("id, coach_video_path")
         .not("coach_video_path", "is", null)
@@ -199,6 +199,9 @@ Deno.serve(async (req) => {
         .lt("created_at", lessonCutoff.toISOString())
         .order("created_at")
         .limit(BATCH);
+      // お気に入りの列（20261203000000_drill_library.sql）があれば、お気に入りは消さない。まだなければ、念のため何も消さない
+      const { data: rows, error } = await base().is("coach_video_favorite_at", null);
+      if (error && /coach_video_favorite_at/.test(error.message || "")) { console.warn("coach_video_favorite_at がないため、解説動画の削除をとばしました"); break; }
       if (error) throw error;
       if (!rows?.length) break;
       const { error: removeError } = await db.storage.from(LESSON_BUCKET).remove(rows.map((r) => r.coach_video_path));
