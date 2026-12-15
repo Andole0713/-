@@ -819,7 +819,7 @@ function viewContinue() {
     <button type="button" class="link continue-switch" data-action="switch-account">別のアカウントでログイン</button>`);
 }
 
-// 専用リンク（?from=…）でアプリに来た人：どこから来たかを覚える（登録したときに記録する）
+// 専用リンク（?from=… または ?src=…）でアプリに来た人：どこから来たかを覚える（登録したときに記録する）
 // 演者のリンク（?from=bunbu-コード）は、最後に来たものを覚える。ページを見た回数も、きっかけ別に数える
 // ホームページで選んだプラン（?plan=UME / SUB＝サブスクリプション制のどれか）。登録のあと、そのプランをすぐ申し込めるようにする
 const PLAN_PICKS = ['SUB', ...PLANS.filter((pl) => !pl.hidden).map((pl) => pl.id)];
@@ -835,7 +835,7 @@ const planPick = () => {
 };
 const LANDING_FROM = (() => {
   let f = '';
-  try { f = (new URLSearchParams(location.search).get('from') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40); } catch { return ''; }
+  try { const q = new URLSearchParams(location.search); f = (q.get('from') || q.get('src') || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40); } catch { return ''; }
   if (!f) return '';
   if (!local.get('atg-from')) local.set('atg-from', JSON.stringify({ source: f, ts: Date.now() }));
   if (f.startsWith('bunbu-') && f.length > 6) local.set('atg-partner', JSON.stringify({ code: f.slice(6), ts: Date.now() }));
