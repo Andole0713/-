@@ -237,6 +237,54 @@ function playCupIn() {
   unlockAudio();
   if (audioCtx) try { cupInSound(audioCtx, audioCtx.currentTime + 0.05); } catch { /* 音が鳴らなくても続ける */ }
 }
+// 「ピコン」：明るい3つの音（練習の記録・用語のチェック・連続のお祝い）
+function chime(ctx, dest, t, notes = [660, 880, 1320], gap = 0.09, vol = 0.25) {
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(); const g = ctx.createGain(); const s0 = t + i * gap;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, s0); g.gain.exponentialRampToValueAtTime(vol, s0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, s0 + 0.25);
+    o.connect(g).connect(dest); o.start(s0); o.stop(s0 + 0.26);
+  });
+}
+function playChime(notes, gap, vol) {
+  if (!soundOn()) return;
+  unlockAudio();
+  if (audioCtx) try { chime(audioCtx, audioCtx.destination, audioCtx.currentTime + 0.02, notes, gap, vol); } catch { /* noop */ }
+}
+// ドリルの「今日練習した」：ボールを打つ「バシッ」→ 少しあとに「ピコン」
+function playShot() {
+  if (!soundOn()) return;
+  unlockAudio();
+  if (!audioCtx) return;
+  try {
+    const t = audioCtx.currentTime + 0.02;
+    const master = audioCtx.createGain(); master.gain.value = 0.7; master.connect(audioCtx.destination);
+    ironShot(audioCtx, master, t);
+    chime(audioCtx, audioCtx.destination, t + 0.35);
+  } catch { /* noop */ }
+}
+
+// 振動：対応するスマホだけ軽く震える。アカウント画面で消せる（この端末だけ）
+//   Android など：navigator.vibrate
+//   iPhone（iOS 18 以降）：スイッチ型のチェックボックスを押したときの振動を使う（Apple 公式の方法ではないため、今後効かなくなることがある）
+const vibOn = () => local.get('atg-vib') !== 'off';
+let hapEl = null;
+function haptic(ms = 10) {
+  if (!vibOn()) return;
+  try { if (typeof navigator.vibrate === 'function') { navigator.vibrate(ms); return; } } catch { /* noop */ }
+  try {
+    if (!isIOS()) return;
+    if (!hapEl) {
+      hapEl = document.createElement('label');
+      hapEl.setAttribute('aria-hidden', 'true');
+      hapEl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+      hapEl.innerHTML = '<input type="checkbox" switch tabindex="-1">';
+      ['click', 'change', 'input'].forEach((t) => hapEl.addEventListener(t, (e) => e.stopPropagation()));
+      document.body.appendChild(hapEl);
+    }
+    hapEl.click();
+  } catch { /* noop */ }
+}
 
 // ホーム画面に追加（Android の Chrome などはボタンから追加できる。iPhone は共有メニューから）
 let installPrompt = null;
@@ -1337,6 +1385,7 @@ async function viewMemberHome() {
   const rmPractice = rmNow ? myPractice.filter((x) => x.item_id === rmNow.id) : [];
   const rmDays = rmPractice.length;
   const practicedToday = rmPractice.some((x) => x.practiced_on === today());
+  const pop = !!state.practicePop; state.practicePop = false;
   const latest = lessons[0];
   // スタッフが入れた課題は、入れてから1か月（30日）だけホームに出す
   tasks = tasks.filter((t) => !t.created_at || daysAgo(t.created_at) < TASK_DAYS);
@@ -1383,10 +1432,11 @@ async function viewMemberHome() {
       ${rmNow ? `<a class="mp-drill" href="#/drills"><span class="mp-ic" aria-hidden="true">🎯</span><span><small>今月のドリル${rmNow.seen_at ? '' : ' <span class="new-badge">NEW</span>'}</small><b>${esc(rmNow.drills?.title || rmNow.theme || 'ドリル')}</b></span><em>${rmDays ? `今月 ${rmDays}日` : 'まだ0日'}</em><i aria-hidden="true">›</i></a>
         <div class="rm-practice">
           ${practicedToday
-            ? `<span class="rmp-done">✓ 今日は練習済み</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>`
-            : `<button type="button" class="rmp-btn" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="1">✓ 今日練習した</button>`}
+            ? `<span class="rmp-done${pop ? ' pop' : ''}">✓ 今日は練習済み${rmDays ? `<small>今月 ${rmDays}日目</small>` : ''}</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>`
+            : `<span class="rmp-lead">今日の練習</span>`}
           <button type="button" class="rmp-cal" data-action="practice-cal">📅 詳細</button>
-        </div>` : ''}
+        </div>
+        ${practicedToday ? '' : shotPad(rmNow.id, today())}` : ''}
       ${lp.length ? `<div class="mp-group"><p class="mp-h">レッスン「${esc(latest.title)}」の練習 <a href="#/lesson/${latest.id}">レッスンを見る ›</a></p>${drillList(latest.practice, latest.practice_done || [], latest.id)}</div>` : ''}
       ${tasks.length ? `<div class="mp-group"><p class="mp-h">コーチからの課題</p>${tasks.map((t) => `<button type="button" class="task${t.done ? ' done' : ''}" data-action="toggle-task" data-id="${t.id}" data-done="${t.done}" aria-pressed="${t.done}">
         <span class="check">${t.done ? '✓' : ''}</span><span><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div></span></button>`).join('')}</div>` : ''}
@@ -1433,6 +1483,91 @@ async function viewMemberHome() {
       <i aria-hidden="true">›</i></a>
     </div>
   </div>` + memberNav('home');
+}
+
+// ドリルの「今日練習した」：ボールを下に引っ張って離すと、炎をまとって飛んでいき、記録される
+//   引っ張るほど炎が大きくなる。少ししか引っ張らずに離すと元に戻る（記録しない）
+//   引っ張る操作が苦手な人のために「タップで記録」も置く
+const SHOT_MAX = 74, SHOT_TH = 38;
+const SHOT_FIRE = '<svg class="shot-fire" width="140" height="240" viewBox="0 0 140 240" aria-hidden="true"><defs><linearGradient id="shot-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6c8"/><stop offset="0.18" stop-color="#ffc23a"/><stop offset="0.45" stop-color="#ff7417"/><stop offset="0.75" stop-color="#c8321a" stop-opacity="0.6"/><stop offset="1" stop-color="#5a1208" stop-opacity="0"/></linearGradient><filter id="shot-wisp" x="-40%" y="-20%" width="180%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.07 0.018" numOctaves="2" seed="1" result="n"><animate attributeName="seed" values="1;2;3;4;5;6" dur="0.6s" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" in2="n" scale="22" xChannelSelector="R" yChannelSelector="G" result="d"/><feGaussianBlur in="d" stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="d"/></feMerge></filter><filter id="shot-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter></defs><g filter="url(#shot-wisp)" fill="url(#shot-gr)"><path d="M44.0,29.3 C38.0,77.3 37.0,113.3 39.0,149.3 C41.0,113.3 54.0,77.3 54.0,29.3 Z"/><path d="M47.0,31.0 C41.6,97.0 47.2,146.5 50.0,196.0 C52.8,146.5 64.0,97.0 61.0,31.0 Z"/><path d="M55.0,32.0 C53.2,88.0 64.6,130.0 67.0,172.0 C69.4,130.0 72.4,88.0 67.0,32.0 Z"/><path d="M60.0,32.4 C54.6,106.4 62.8,161.9 66.0,217.4 C69.2,161.9 80.2,106.4 76.0,32.4 Z"/><path d="M69.0,32.3 C67.8,92.3 80.6,137.3 83.0,182.3 C85.4,137.3 87.0,92.3 81.0,32.3 Z"/><path d="M75.0,31.7 C71.7,99.7 82.2,150.7 85.0,201.7 C87.8,150.7 94.1,99.7 89.0,31.7 Z"/><path d="M83.0,30.5 C83.6,80.5 98.0,118.0 100.0,155.5 C102.0,118.0 99.6,80.5 93.0,30.5 Z"/><path d="M88.0,28.0 C83.8,66.0 84.4,94.5 86.0,123.0 C87.6,94.5 96.6,66.0 96.0,28.0 Z"/><path d="M43.0,28.0 C41.8,64.0 49.4,91.0 51.0,118.0 C52.6,91.0 54.6,64.0 51.0,28.0 Z"/></g><circle cx="70" cy="32" r="24" fill="none" stroke="#ff8a1e" stroke-width="6" filter="url(#shot-glow)"/><circle cx="70" cy="32" r="23" fill="none" stroke="#ffd36a" stroke-width="2" opacity="0.9" filter="url(#shot-wisp)"/></svg>';
+function shotPad(item, day) {
+  return `<div class="shot" data-item="${esc(item)}" data-day="${esc(day)}" style="--p:0;--dy:0">
+    <div class="shot-dark" aria-hidden="true"></div>
+    <p class="shot-cap">ボールを<b>下に引っ張って離す</b>と練習を記録</p>
+    <div class="shot-stage">
+      <div class="shot-gauge" aria-hidden="true"><i></i></div>
+      <div class="shot-trail" aria-hidden="true"></div><div class="shot-burst" aria-hidden="true"></div>
+      <div class="shot-tee" aria-hidden="true"></div><div class="shot-arrow" aria-hidden="true">↓</div>
+      <div class="shot-mover">${SHOT_FIRE}<div class="shot-embers" aria-hidden="true"><i style="--x:2px;--y:30px;--dx:-14.4px;--d:0.60s;--dl:0.00s"></i><i style="--x:32px;--y:36px;--dx:9.6px;--d:0.75s;--dl:0.09s"></i><i style="--x:14px;--y:42px;--dx:-4.8px;--d:0.90s;--dl:0.18s"></i><i style="--x:40px;--y:30px;--dx:16.0px;--d:1.05s;--dl:0.27s"></i><i style="--x:-2px;--y:36px;--dx:-17.6px;--d:0.60s;--dl:0.36s"></i><i style="--x:24px;--y:42px;--dx:3.2px;--d:0.75s;--dl:0.45s"></i><i style="--x:36px;--y:30px;--dx:12.8px;--d:0.90s;--dl:0.54s"></i><i style="--x:8px;--y:36px;--dx:-9.6px;--d:1.05s;--dl:0.63s"></i></div><div class="shot-ball" aria-hidden="true"></div></div>
+    </div>
+    <p class="shot-msg" aria-live="polite"></p>
+    <button type="button" class="shot-tap" data-action="shot-tap">引っ張らずにタップで記録</button>
+  </div>`;
+}
+function setShot(pad, dy) {
+  const p = Math.min(dy / SHOT_MAX, 1);
+  pad.style.setProperty('--dy', dy.toFixed(1));
+  pad.style.setProperty('--p', p.toFixed(3));
+  pad.classList.toggle('warm', p >= 0.4);
+  pad.classList.toggle('max', p >= 1);
+  pad.classList.toggle('ready', dy >= SHOT_TH);
+  const msg = pad.querySelector('.shot-msg');
+  if (msg) msg.textContent = !pad.classList.contains('dragging') ? '' : p >= 1 ? '最大火力！離して打つ！' : dy >= SHOT_TH ? '離して打つ！' : 'もう少し引っ張って';
+}
+async function fireShot(pad) {
+  if (!pad || pad.classList.contains('flying')) return;
+  pad.classList.remove('dragging');
+  pad.style.setProperty('--p', '1');
+  pad.classList.add('flying', 'warm', 'max');
+  pad.querySelector('.shot-msg').textContent = 'ナイスショット！';
+  haptic(35); playShot();
+  await new Promise((r) => setTimeout(r, 650));
+  const ok = await recordPractice(pad.dataset.item, pad.dataset.day, true, true);
+  if (!ok && pad.isConnected) { pad.classList.remove('flying', 'warm', 'max', 'ready'); setShot(pad, 0); }
+}
+let shotDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const ball = e.target.closest?.('.shot-ball');
+  if (!ball) return;
+  const pad = ball.closest('.shot');
+  if (!pad || pad.classList.contains('flying')) return;
+  e.preventDefault();
+  try { ball.setPointerCapture(e.pointerId); } catch { /* noop */ }
+  unlockAudio();
+  shotDrag = { pad, y0: e.clientY, dy: 0, step: 0, id: e.pointerId };
+  pad.classList.add('dragging');
+  setShot(pad, 0);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!shotDrag || e.pointerId !== shotDrag.id) return;
+  const dy = Math.max(0, Math.min(SHOT_MAX, e.clientY - shotDrag.y0));
+  const step = Math.floor(dy / 15);
+  if (step > shotDrag.step) haptic(6 + step * 4); // 引っ張るほど「コツコツ」が強くなる
+  shotDrag.step = step; shotDrag.dy = dy;
+  setShot(shotDrag.pad, dy);
+});
+const endShot = (e) => {
+  if (!shotDrag || e.pointerId !== shotDrag.id) return;
+  const { pad, dy } = shotDrag;
+  shotDrag = null;
+  if (dy >= SHOT_TH && e.type === 'pointerup') { fireShot(pad); return; }
+  pad.classList.remove('dragging');
+  setShot(pad, 0);
+};
+document.addEventListener('pointerup', endShot);
+document.addEventListener('pointercancel', endShot);
+// 練習の記録（ホームのボール・ボタン共通）
+async function recordPractice(item, day, on, fromShot = false) {
+  try {
+    if (on) await must(sb.from('roadmap_practice').insert({ item_id: item, member_id: state.profile.id, practiced_on: day }));
+    else await must(sb.from('roadmap_practice').delete().eq('item_id', item).eq('practiced_on', day));
+    if (on && !fromShot) { haptic(20); playChime(); }
+    toast(on ? 'ナイス練習！記録しました⛳' : '今日の練習の記録を取り消しました');
+    state.practicePop = on;
+    if (on) checkNewBadges('drill');
+    render();
+    return true;
+  } catch (e) { toast('記録できませんでした', true); return false; }
 }
 
 // 今日のゴルフ用語：ホームに毎日1つ。「わかった！」を押した日を記録し、連続日数とバッジに使う
@@ -1497,13 +1632,37 @@ async function loadBadges() {
   };
 }
 // 新しく取れたバッジを知らせる（この端末で一度知らせたものは出さない）
-async function checkNewBadges() {
-  const { list } = await loadBadges();
+// 連続記録の節目：この日数に届いた日は、特別なお祝いを出す
+const STREAK_MARKS = [3, 7, 14, 30, 50, 100, 200, 365];
+function streakCelebrate(kind, n, badge) {
+  const drill = kind === 'drill';
+  const box = Object.assign(document.createElement('div'), { className: `streak-pop ${drill ? 'sp-drill' : 'sp-word'}`, role: 'status' });
+  box.innerHTML = `<div class="sp-card"><div class="sp-orb" aria-hidden="true"><span>${drill ? '🔥' : '📖'}</span></div>
+    <b class="sp-n">${n}<small>日連続</small></b>
+    <span class="sp-t">${drill ? 'ドリルの練習' : '今日のゴルフ用語'}を${n}日続けました！</span>
+    ${badge ? `<span class="sp-badge">${badge.ic} バッジ獲得：${esc(badge.title)}</span>` : ''}
+    <div class="sp-actions">${badge ? '<a class="btn btn-sm btn-sub" href="#/badges">バッジを見る</a>' : ''}<button type="button" class="btn btn-sm btn-gold sp-close">やったね！</button></div></div>`;
+  box.addEventListener('click', (e) => { if (e.target === box || e.target.closest('a,.sp-close')) box.remove(); });
+  document.body.appendChild(box);
+  window.addEventListener('hashchange', () => box.remove(), { once: true });
+  haptic([20, 60, 20, 60, 40]);
+  playChime([660, 880, 1100, 1320, 1760], 0.1, 0.22);
+}
+async function checkNewBadges(kind = null) {
+  const { list, now } = await loadBadges();
   let seen = [];
   try { seen = JSON.parse(local.get('atg-badges-seen') || '[]'); } catch { /* noop */ }
   const fresh = list.filter((b) => b.got && !seen.includes(b.id));
+  if (fresh.length) local.set('atg-badges-seen', JSON.stringify([...seen, ...fresh.map((b) => b.id)]));
+  // 今日ちょうど節目の日数に届いたら（この端末で1日1回）
+  const n = kind ? now[kind] : 0;
+  const markKey = `atg-mark-${kind}`;
+  if (kind && STREAK_MARKS.includes(n) && local.get(markKey) !== `${ymd(new Date())}:${n}`) {
+    local.set(markKey, `${ymd(new Date())}:${n}`);
+    streakCelebrate(kind, n, fresh.filter((b) => b.kind === kind).pop());
+    return;
+  }
   if (!fresh.length) return;
-  local.set('atg-badges-seen', JSON.stringify([...seen, ...fresh.map((b) => b.id)]));
   const b = fresh[fresh.length - 1];
   const box = Object.assign(document.createElement('div'), { className: 'badge-pop', role: 'status' });
   box.innerHTML = `<div class="bp-card"><span class="bp-medal">${b.ic}</span><b>バッジ獲得！</b><span>${esc(b.title)}</span>
@@ -2193,7 +2352,7 @@ function viewAccount() {
         <button class="btn-block btn-gold" type="submit">Myクラブセッティングを保存</button>
       </form>`;
     })()}
-    <details class="acc-fold"><summary>設定<small>お知らせメール・文字の大きさ${admin ? '' : '・効果音'}・パスワード</small></summary>
+    <details class="acc-fold"><summary>設定<small>お知らせメール・文字の大きさ${admin ? '' : '・効果音・振動'}・パスワード</small></summary>
     ${admin ? '' : `<form class="card form" data-form="notify">
       <b>お知らせメール</b>
       <label class="switch"><input type="checkbox" name="email_notify"${p.email_notify !== false ? ' checked' : ''}>
@@ -2207,8 +2366,14 @@ function viewAccount() {
     ${admin ? '' : `<div class="card">
       <b>効果音</b> <span class="muted small">（この端末だけに反映）</span>
       <label class="switch"><input type="checkbox" name="sound_toggle"${soundOn() ? ' checked' : ''}>
-        <span>ログインしたとき・動画を送ったときにカップインの音を鳴らす</span></label>
+        <span>ログインしたとき・動画を送ったとき・練習を記録したときに音を鳴らす</span></label>
       <button type="button" class="btn-sm btn-sub" data-action="sound-test" style="margin-top:8px">♪ 試しに鳴らす</button>
+    </div>
+    <div class="card">
+      <b>振動</b> <span class="muted small">（この端末だけに反映）</span>
+      <label class="switch"><input type="checkbox" name="vib_toggle"${vibOn() ? ' checked' : ''}>
+        <span>練習を記録したときなどに、スマホを軽く振動させる</span></label>
+      <p class="muted small" style="margin:6px 0 0">振動しないスマホもあります。iPhone は iOS 18 以降で、軽く振動します。</p>
     </div>`}
     <form class="card form" data-form="change-password">
       <b>パスワード変更</b>
@@ -5888,7 +6053,7 @@ const actions = {
       el.setAttribute('aria-pressed', String(on));
       el.parentElement.classList.toggle('done', on);
       el.querySelector('.n').textContent = on ? '✓' : Number(el.dataset.index) + 1;
-      if (on) el.querySelector('.n').classList.add('pop');
+      if (on) { el.querySelector('.n').classList.add('pop'); haptic(12); }
       const list = el.closest('.drill');
       const done = list.querySelectorAll('li.done').length, total = list.children.length;
       const wrap = list.parentElement.querySelector('.pbar-wrap');
@@ -5924,9 +6089,12 @@ const actions = {
     const key = ymd(new Date());
     local.set('atg-word-days', JSON.stringify(localWordDays().filter((d) => d !== key).concat(key).slice(-120)));
     state.wordDays = [...new Set([...(state.wordDays || []), key])].sort();
-    document.getElementById('word-day')?.replaceWith(Object.assign(document.createElement('div'), { innerHTML: wordCard() }).firstElementChild);
+    const card = Object.assign(document.createElement('div'), { innerHTML: wordCard() }).firstElementChild;
+    card.classList.add('wd-pop'); // 「わかった！」の軽いお祝い（光って小さく跳ねる）
+    document.getElementById('word-day')?.replaceWith(card);
+    haptic(15); playChime([880, 1320], 0.08, 0.2);
     await sb.from('word_checks').upsert({ member_id: state.profile.id, checked_on: key }, { onConflict: 'member_id,checked_on', ignoreDuplicates: true }).then(() => {}, () => {});
-    checkNewBadges();
+    checkNewBadges('word');
   },
   'rec-open': async (el) => {
     const box = el.closest('.coach-vid');
@@ -6212,6 +6380,7 @@ const actions = {
     el.disabled = true;
     try {
       await must(sb.from('tasks').update({ done }).eq('id', el.dataset.id));
+      if (done) haptic(12);
       render();
     } catch (e) { toast('更新できませんでした', true); el.disabled = false; }
   },
@@ -6645,17 +6814,10 @@ const actions = {
   'practice-cal': () => openPracticeCalendar(),
   // ホームのドリル欄：今日練習した／取り消す
   'rm-practice': async (el) => {
-    const on = el.dataset.on === '1';
-    const { item, day } = el.dataset;
     el.disabled = true;
-    try {
-      if (on) await must(sb.from('roadmap_practice').insert({ item_id: item, member_id: state.profile.id, practiced_on: day }));
-      else await must(sb.from('roadmap_practice').delete().eq('item_id', item).eq('practiced_on', day));
-      toast(on ? 'ナイス練習！記録しました⛳' : '今日の練習の記録を取り消しました');
-      if (on) checkNewBadges();
-      render();
-    } catch (e) { toast('記録できませんでした', true); el.disabled = false; }
+    if (!await recordPractice(el.dataset.item, el.dataset.day, el.dataset.on === '1')) el.disabled = false;
   },
+  'shot-tap': (el) => fireShot(el.closest('.shot')),
   'practice-today': async (el) => {
     const item = el.dataset.item;
     const t = today();
@@ -6670,7 +6832,7 @@ const actions = {
       el.setAttribute('aria-pressed', String(on));
       el.textContent = on ? '✓ 今日は練習済み' : '✓ 今日練習した';
       el.classList.toggle('btn-gold', !on); el.classList.toggle('btn-sub', on);
-      if (on) { toast('ナイス練習！記録しました⛳'); checkNewBadges(); }
+      if (on) { haptic(20); playChime(); toast('ナイス練習！記録しました⛳'); checkNewBadges('drill'); }
     } catch (e) { toast('記録できませんでした', true); }
     el.disabled = false;
   },
@@ -7728,6 +7890,12 @@ document.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-report-month]')) { if (ev.target.value) go(`admin/report/${ev.target.value}`); return; }
   if (ev.target.matches('[data-member-sort]')) { state.memberSort = ev.target.value; applyMemberFilter(); return; }
   if (ev.target.name === 'member_id' && ev.target.closest('.modal')) { refreshPayType(ev.target.closest('.modal')); return; }
+  if (ev.target.name === 'vib_toggle') {
+    local.set('atg-vib', ev.target.checked ? 'on' : 'off');
+    if (ev.target.checked) haptic(30);
+    toast(ev.target.checked ? '振動をオンにしました' : '振動をオフにしました');
+    return;
+  }
   if (ev.target.name === 'sound_toggle') {
     local.set('atg-sound', ev.target.checked ? 'on' : 'off');
     if (ev.target.checked) playCupIn();

@@ -2492,3 +2492,73 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .home-v2 .mp-drill+.rm-practice{margin:8px 0 4px}
 .home-v2 .blk+.blk{margin-top:4px}
 .menu-word{margin:0 0 14px}
+
+/* ドリルの「今日練習した」：引っ張って打つボール（引っ張るほど炎が大きくなる） */
+.rmp-lead{flex:1;font-weight:800;font-size:14.5px;color:#f3ead2}
+.home-v2 .rm-practice{border-top:0;padding-top:0;margin-top:4px}
+.rmp-done small{display:block;font-size:12px;font-weight:600;opacity:.85}
+.rmp-done.pop{animation:shot-popin .45s ease-out}
+.shot{position:relative;overflow:hidden;border-radius:14px;background:#f6f4ee;border:1px solid var(--line);padding:12px 10px 8px;margin:8px 0 10px;display:flex;flex-direction:column;align-items:center;gap:4px;-webkit-user-select:none;user-select:none}
+.shot-dark{position:absolute;left:-40px;right:-40px;top:24px;bottom:64px;pointer-events:none;background:radial-gradient(closest-side,#0b1a12 0%,#10261b 55%,rgba(16,38,27,0) 100%);opacity:calc(var(--p) * .95);transition:opacity .5s}
+.shot.dragging .shot-dark{transition:none}
+.shot.flying .shot-dark{opacity:.9}
+.shot-cap{position:relative;margin:0;font-size:13px;color:var(--muted,#55524a);text-align:center}
+.shot-cap b{color:var(--ink)}
+.shot-stage{position:relative;width:200px;height:250px}
+.shot-gauge{position:absolute;left:24px;top:40px;width:8px;height:150px;border-radius:4px;background:#e6e0d0;overflow:hidden}
+.shot-gauge i{position:absolute;left:0;right:0;bottom:0;height:calc(var(--p) * 100%);background:#c8a96a;transition:height .3s}
+.shot.dragging .shot-gauge i{transition:none}
+.shot.warm .shot-gauge i{background:#e0892b}
+.shot.max .shot-gauge i{background:#23874c}
+.shot-tee{position:absolute;left:94px;top:104px;width:12px;height:22px;border-radius:2px 2px 6px 6px;background:#c8a96a}
+.shot-arrow{position:absolute;left:86px;top:132px;width:28px;text-align:center;font-size:22px;color:#b9b3a3;animation:shot-hint 1.4s ease-in-out infinite}
+.shot.dragging .shot-arrow,.shot.flying .shot-arrow{display:none}
+.shot-mover{position:absolute;left:78px;top:60px;width:44px;height:44px;z-index:2;transform:translateY(calc(var(--dy) * 1px));transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+.shot.dragging .shot-mover{transition:none}
+.shot.flying .shot-mover{transform:translateY(-320px) scale(.35);opacity:0;transition:transform .6s cubic-bezier(.2,.7,.3,1),opacity .6s ease-in}
+.shot-fire{position:absolute;left:-48px;top:-10px;pointer-events:none;overflow:visible;transform-origin:70px 32px;
+  transform:scale(calc(.7 + var(--p) * .4),calc(.15 + var(--p) * .65));opacity:min(1,calc(var(--p) * 4));transition:transform .3s ease-out,opacity .3s}
+.shot.dragging .shot-fire{transition:opacity .15s}
+.shot.flying .shot-fire{transform:scale(1.14,.87)}
+.shot-ball{position:absolute;inset:0;border-radius:50%;touch-action:none;cursor:grab;
+  background:radial-gradient(circle,rgba(0,0,0,.10) 1.1px,transparent 1.7px) 0 0/5px 5px,radial-gradient(circle,rgba(0,0,0,.08) 1.1px,transparent 1.7px) 2.5px 2.5px/5px 5px,radial-gradient(circle at 38% 30%,#fff 0 22%,#e6e3dc 62%,#a9a59b 100%);
+  box-shadow:0 3px 8px rgba(0,0,0,.25),inset 0 calc(-3px - var(--p) * 6px) calc(6px + var(--p) * 8px) rgba(255,110,30,calc(var(--p) * .85)),0 0 calc(6px + var(--p) * 14px) calc(var(--p) * 4px) rgba(255,140,30,calc(var(--p) * .75))}
+.shot.dragging .shot-ball{cursor:grabbing}
+.shot-embers{position:absolute;inset:0;pointer-events:none}
+.shot-embers i{position:absolute;left:var(--x);top:var(--y);width:4px;height:4px;border-radius:50%;background:#ffcf4a;box-shadow:0 0 5px #ff7a1a;opacity:0;animation:shot-ember var(--d) linear var(--dl) infinite;animation-play-state:paused}
+.shot-embers i:nth-child(n+5){display:none}
+.shot.warm .shot-embers i{animation-play-state:running}
+.shot.max .shot-embers i:nth-child(n+5){display:block}
+.shot-trail{position:absolute;left:88px;bottom:168px;width:24px;height:0;border-radius:12px;pointer-events:none;z-index:1;filter:blur(3px);background:linear-gradient(to top,rgba(90,18,8,0),#c8321a 30%,#ff7417 65%,#ffc23a 90%,#fff6c8);display:none}
+.shot.flying .shot-trail{display:block;animation:shot-trail .65s ease-out forwards}
+.shot-burst{position:absolute;left:70px;top:52px;width:60px;height:60px;border-radius:50%;pointer-events:none;z-index:3;background:radial-gradient(circle,rgba(255,255,255,.95) 0%,rgba(255,210,90,.8) 35%,rgba(255,120,30,0) 70%);display:none}
+.shot.flying .shot-burst{display:block;animation:shot-burst .45s ease-out forwards}
+.shot-msg{position:relative;z-index:4;margin:0;min-height:20px;font-size:14px;font-weight:800;color:#8a6d2f}
+.shot.ready .shot-msg,.shot.flying .shot-msg{color:#23874c}
+.shot-tap{position:relative;min-height:40px;padding:0 14px;border:0;background:transparent;color:var(--green,#1f4d36);text-decoration:underline;font-size:13px;box-shadow:none}
+@keyframes shot-hint{0%,100%{transform:translateY(0)}50%{transform:translateY(8px)}}
+@keyframes shot-ember{0%{transform:translate(0,0);opacity:1}100%{transform:translate(var(--dx),90px);opacity:0}}
+@keyframes shot-trail{0%{height:0;opacity:1}55%{height:330px;opacity:1}100%{height:330px;opacity:0}}
+@keyframes shot-burst{0%{transform:scale(.3);opacity:1}100%{transform:scale(3.2);opacity:0}}
+@keyframes shot-popin{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.08);opacity:1}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.shot-arrow,.shot-embers i{animation:none}.shot-fire animate{display:none}}
+
+/* 今日の用語「わかった！」：軽いお祝い */
+.word-day.wd-pop{animation:wd-glow 1s ease-out}
+.word-day.wd-pop .wd-done{display:inline-block;animation:shot-popin .45s ease-out}
+@keyframes wd-glow{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c-help) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+
+/* 連続記録の節目のお祝い */
+.streak-pop{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,20,14,.72);animation:sp-fade .25s ease-out}
+.sp-card{width:min(340px,100%);background:#10261b;color:#f3ead2;border-radius:20px;padding:22px 18px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4);animation:shot-popin .5s ease-out}
+.sp-orb{width:96px;height:96px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:48px;background:radial-gradient(circle,#fff2b0 0%,#ffb02e 35%,#f0601e 60%,rgba(240,96,30,0) 72%);animation:sp-pulse 1.2s ease-in-out infinite}
+.sp-word .sp-orb{background:radial-gradient(circle,#fff 0%,#cfe3ff 35%,#7aa7ff 60%,rgba(122,167,255,0) 72%)}
+.sp-n{font-size:44px;line-height:1;color:#ffd36a}
+.sp-n small{font-size:18px;margin-left:4px}
+.sp-t{font-size:15px;font-weight:700}
+.sp-badge{font-size:13px;padding:4px 12px;border-radius:99px;background:rgba(255,255,255,.12)}
+.sp-actions{display:flex;align-items:center;gap:8px;margin-top:6px}
+.sp-actions .btn{white-space:nowrap;min-height:44px;margin:0}
+@keyframes sp-fade{from{opacity:0}to{opacity:1}}
+@keyframes sp-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+@media (prefers-reduced-motion:reduce){.sp-orb,.streak-pop,.sp-card,.word-day.wd-pop{animation:none}}
