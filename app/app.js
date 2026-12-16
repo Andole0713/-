@@ -1350,8 +1350,9 @@ async function viewMemberHome() {
   // はじめの一歩：まだ一度も開いていない人には、スマホでも見えるようにホームの上のほうに出す
   const fsHtml = firstSteps({ firstMeetDone, subCount, latest, readCount, practiced: checkedLessons > 0 || practiceLogs > 0 || done > 0 || !!(latest?.practice_done || []).length });
   const fsTop = fsHtml && !firstStepsSeen();
-  return header('ホーム') + `<div class="content wide"><div class="cols">
-  <div class="col-main">
+  // ホーム：ようこそ（次にやること）→ 今月の練習 → 今月のサポート → アカウント
+  // メモ・今日のゴルフ用語・スコア・はじめての方へ・最新のレッスンは、メニューと各ページへ（ホームを短く）
+  return header('ホーム') + `<div class="content home-v2">
     <div class="blk" style="--o:1">
     <div class="hero hero-home">
       <div class="hh-top">${plan ? `<span class="pill">${esc(plan.name)}</span>` : ''}<a class="hh-badge" href="#/badges">🏅 バッジ</a>${celes.length ? `<a class="hh-badge" href="#/celebrations">🏆 お祝い ${celes.length}</a>` : ''}${(() => { const d = new Date(); return `<time class="hh-date" datetime="${today()}">${d.getMonth() + 1}/${d.getDate()}<small>（${WEEK[d.getDay()]}）</small></time>`; })()}</div>
@@ -1360,6 +1361,8 @@ async function viewMemberHome() {
       ${nextAction({ latest, rmNow, practicedToday, cr, pending: subs, tasks, done, nextMeet, firstMeetDone, subCount })}
     </div>
     </div>
+    ${subs.length ? `<div class="notice">確認待ちの動画が ${subs.length} 件あります。コーチからのレッスンをお待ちください。
+        <a href="#/submission/${subs[0].id}">間違えて送った場合はこちら</a></div>` : ''}
     ${fsTop ? `<div class="blk fs-top" style="--o:2">${fsHtml}</div>` : ''}
     ${newCeles.length ? `<div class="blk cele-new" style="--o:2">
       <div class="confetti" aria-hidden="true">${'<i></i>'.repeat(14)}</div>
@@ -1368,34 +1371,8 @@ async function viewMemberHome() {
       <div class="cele-actions"><button type="button" class="btn btn-cat cat-celebrate" data-action="celebrate-thanks">ありがとう！</button>
         <a class="btn btn-sub" href="#/celebrations">お祝いをすべて見る</a></div>
     </div>` : ''}
-    ${asks.exit ? `<div class="blk" style="--o:2">${askCards(asks)}</div>` : ''}
+    ${(() => { const h = askCards(asks); return h.trim() ? `<div class="blk" style="--o:2">${h}</div>` : ''; })()}
     <div class="blk" style="--o:3">
-    ${rmNow ? `<div class="rm-home cat-drill">
-        <a class="rm-home-link" href="#/drills">
-        <div class="rm-home-head"><span class="rm-badge">今月のドリル</span>${rmNow.seen_at ? '' : '<span class="new-badge">NEW</span>'}
-          <span class="rm-home-step"><b>${rmMonths(roadmap)?.cur || 0}</b>/${rmMonths(roadmap)?.total || roadmap.length}か月目</span></div>
-        <h3>${esc(rmNow.theme || rmNow.drills?.title || 'ドリル')}</h3>
-        ${rmNow.drills && rmNow.theme ? `<p class="rm-home-drill">🎯 ${esc(rmNow.drills.title)}</p>` : ''}
-        <div class="rm-home-meter" aria-hidden="true"><i style="width:${Math.round((rmOpened.length / roadmap.length) * 100)}%"></i></div></a>
-        <div class="rm-practice">
-          ${practicedToday
-            ? `<span class="rmp-done">✓ 今日は練習済み</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>`
-            : `<button type="button" class="rmp-btn" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="1">✓ 今日練習した</button>`}
-          <button type="button" class="rmp-cal" data-action="practice-cal">📅 詳細</button>
-        </div>
-        <div class="rm-home-foot"><span class="rm-home-days">${rmDays ? `今月の練習 <b>${rmDays}</b>日` : 'まだ練習の記録がありません'}</span>
-          <a class="rm-home-btn" href="#/drills">ドリルを見る <i aria-hidden="true">›</i></a></div></div>` : ''}
-    ${lastMemo === null ? '' : `<section class="card home-memo">
-      <div class="between"><b>📝 メモ</b><a class="small" href="#/memo">${lastMemo ? 'メモをすべて見る ›' : 'メモの画面へ ›'}</a></div>
-      ${lastMemo ? `<p class="hm-last">${esc(lastMemo.body)}</p><p class="muted small hm-date">${fmtShort(lastMemo.created_at)}</p>`
-        : '<p class="muted small" style="margin:4px 0 0">練習で気づいたことや、レッスンで覚えておきたいことを書いておけます。</p>'}
-      <form class="hm-form" data-form="memo-add">
-        <textarea name="body" rows="1" maxlength="2000" required placeholder="気づいたことを書く" aria-label="新しいメモ"></textarea>
-        <button class="btn-sm" type="submit">残す</button>
-      </form>
-    </section>`}
-    </div>
-    <div class="blk" style="--o:6">
     ${(() => {
       // 今月の練習：今月のドリル・最新のレッスンの「次回までの練習」・コーチが追加した課題を1か所に
       const lp = latest ? practiceLines(latest.practice) : [];
@@ -1403,16 +1380,19 @@ async function viewMemberHome() {
       const total = lp.length + tasks.length, fin = lpDone + done;
       const any = rmNow || lp.length || tasks.length;
       return `<div class="section-title cat-drill"><div><div class="eyebrow">Practice</div><h2>${icon('pen')}今月の練習</h2></div>${total ? `<span class="muted">${fin}/${total}</span>` : ''}</div>
-      ${rmNow ? `<a class="mp-drill" href="#/drills"><span class="mp-ic" aria-hidden="true">🎯</span><span><small>今月のドリル</small><b>${esc(rmNow.drills?.title || rmNow.theme || 'ドリル')}</b></span><em>${rmDays ? `今月 ${rmDays}日` : 'まだ0日'}</em><i aria-hidden="true">›</i></a>` : ''}
+      ${rmNow ? `<a class="mp-drill" href="#/drills"><span class="mp-ic" aria-hidden="true">🎯</span><span><small>今月のドリル${rmNow.seen_at ? '' : ' <span class="new-badge">NEW</span>'}</small><b>${esc(rmNow.drills?.title || rmNow.theme || 'ドリル')}</b></span><em>${rmDays ? `今月 ${rmDays}日` : 'まだ0日'}</em><i aria-hidden="true">›</i></a>
+        <div class="rm-practice">
+          ${practicedToday
+            ? `<span class="rmp-done">✓ 今日は練習済み</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>`
+            : `<button type="button" class="rmp-btn" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="1">✓ 今日練習した</button>`}
+          <button type="button" class="rmp-cal" data-action="practice-cal">📅 詳細</button>
+        </div>` : ''}
       ${lp.length ? `<div class="mp-group"><p class="mp-h">レッスン「${esc(latest.title)}」の練習 <a href="#/lesson/${latest.id}">レッスンを見る ›</a></p>${drillList(latest.practice, latest.practice_done || [], latest.id)}</div>` : ''}
       ${tasks.length ? `<div class="mp-group"><p class="mp-h">コーチからの課題</p>${tasks.map((t) => `<button type="button" class="task${t.done ? ' done' : ''}" data-action="toggle-task" data-id="${t.id}" data-done="${t.done}" aria-pressed="${t.done}">
         <span class="check">${t.done ? '✓' : ''}</span><span><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div></span></button>`).join('')}</div>` : ''}
       ${any ? '' : emptyBox('📝', 'ドリルやレッスンの練習が届くと、ここにまとめて表示されます。<br>終わったらタップしてチェックできます。')}`;
     })()}
     </div>
-    <div class="blk" style="--o:7">${wordCard()}</div>
-  </div>
-  <div class="col-side">
     <div class="blk" style="--o:4">
     <div class="section-title cat-meeting"><div><div class="eyebrow">This Month</div><h2>${icon('calendar')}今月のサポート</h2></div></div>
     <div class="card cat-meeting card-cat">
@@ -1441,31 +1421,6 @@ async function viewMemberHome() {
     </div>
     </div>
     <div class="blk" style="--o:5">
-    <div class="section-title cat-lesson"><div><div class="eyebrow">Lesson</div><h2>${icon('book')}最新のレッスン</h2></div>${latest ? '<a href="#/history">すべて見る</a>' : ''}</div>
-    ${latest ? `<a class="lesson-feature cat-lesson" href="#/lesson/${latest.id}">
-        <span class="date">${fmtDate(latest.lesson_date)}</span>${newBadge(latest)}
-        <h3>${esc(latest.title)}</h3>
-        ${latest.point ? `<div class="point"><span>今回のポイント</span><p>${esc(latest.point)}</p></div>` : ''}
-        ${practiceProgress(latest)}
-        <span class="go">レッスンを見る <i aria-hidden="true">›</i></span></a>`
-      : subs.length ? emptyBox('⏳', 'コーチが動画を確認しています。<br>レッスンが届くとメールでお知らせします。')
-        : emptyBox('🎬', 'まだレッスンはありません。<br>「撮影・提出」からスイング動画を送ると、コーチから解説が届きます。', '#/submit', 'スイング動画を送る')}
-    ${subs.length ? `<div class="notice">確認待ちの動画が ${subs.length} 件あります。コーチからのレッスンをお待ちください。
-        <a href="#/submission/${subs[0].id}">間違えて送った場合はこちら</a></div>` : ''}
-    </div>
-    ${asks.exit ? '' : `<div class="blk" style="--o:8">${askCards(asks)}</div>`}
-    <div class="blk" style="--o:8">
-    <div class="section-title cat-score"><div><div class="eyebrow">Score</div><h2>${icon('flag')}スコア</h2></div></div>
-    <div class="grid cat-score">
-      <a class="stat stat-link" href="#/scores"><div class="label">ベストスコア</div><b>${esc(st.best ?? '—')}</b></a>
-      <a class="stat stat-link" href="#/scores"><div class="label">平均スコア${st.count ? `<small>直近${st.recent}R</small>` : ''}</div><b>${esc(st.avg ?? '—')}</b></a>
-    </div>
-    <a class="score-add" href="#/scores"><span class="sa-txt">⛳ ラウンドのスコアを記録する${st.count ? `<small>${st.count}ラウンド記録済み</small>` : ''}</span><i aria-hidden="true">›</i></a>
-    </div>
-    <div class="blk" style="--o:9">
-    ${fsTop ? '' : fsHtml}
-    <a class="beginner-card cat-help" href="#/help"><span class="bc-ic">${icon('help')}</span>
-      <span><b>はじめての方へ・用語集</b><small>アプリの使い方、ゴルフの言葉が分からないときはこちら</small></span><i aria-hidden="true">›</i></a>
     ${!isStandalone() && !local.get('atg-install-dismissed') ? `<div class="install-banner">
         <div><b>ホーム画面に追加しませんか？</b><span>アプリのようにワンタップで開けます</span></div>
         <a class="btn btn-sm btn-gold" href="#/install">やり方</a>
@@ -1477,8 +1432,7 @@ async function viewMemberHome() {
         <span class="ha-sub">お名前・ご契約・Myクラブ・お知らせメール・文字の大きさ</span></span>
       <i aria-hidden="true">›</i></a>
     </div>
-  </div>
-  </div>  </div>` + memberNav('home');
+  </div>` + memberNav('home');
 }
 
 // 今日のゴルフ用語：ホームに毎日1つ。「わかった！」を押した日を記録し、連続日数とバッジに使う
@@ -2728,6 +2682,7 @@ function viewMenu() {
   const group = (title, tiles, small = false) => `<section class="menu-group"><h2>${title}</h2><div class="menu-grid${small ? ' small' : ''}">${tiles.join('')}</div></section>`;
   return header('メニュー') + `<div class="content">
     <p class="page-lead">このアプリでできることの一覧です。</p>
+    ${state.profile?.role !== 'admin' ? `<div class="menu-word">${wordCard()}</div>` : ''}
     ${group('アカウント', [
       tile('menu', 'user', 'アカウント', 'お名前・ご契約・Myクラブ・通知・文字の大きさ', '#/account'),
     ])}

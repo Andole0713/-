@@ -2486,3 +2486,9 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .drill-opt.focus-off,.form label.drill-opt.focus-off{display:none}
 .drill-opt.focus-hit{outline:1px solid var(--gold)}
 #focus-pick{margin-bottom:6px}
+
+/* ホーム（並び替え後）：1列で、ようこそ→今月の練習→今月のサポート→アカウント */
+.content.home-v2{max-width:640px}
+.home-v2 .mp-drill+.rm-practice{margin:8px 0 4px}
+.home-v2 .blk+.blk{margin-top:4px}
+.menu-word{margin:0 0 14px}
