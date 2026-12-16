@@ -267,7 +267,7 @@ function youtubeId(url) {
 }
 // ---------- お客様のスイング動画（Storage に保存） ----------
 // Myクラブセッティングで選べる一般的なクラブ（自由入力で追加もできる）
-const CLUB_PRESETS = ['ドライバー', '3W', '5W', '7W', '3U', '4U', '5U', '4I', '5I', '6I', '7I', '8I', '9I', 'PW', 'AW', 'SW', 'LW', 'パター'];
+const CLUB_PRESETS = ['ドライバー', '3W', '5W', '7W', '2U', '3U', '4U', '5U', '3I', '4I', '5I', '6I', '7I', '8I', '9I', 'PW', 'AW', 'SW', '48°', '52°', '58°', '60°', 'パター'];
 // Myクラブセッティングを登録していない会員に出す、これまでの選択肢
 const DEFAULT_CLUB_OPTIONS = ['ドライバー', 'フェアウェイウッド', 'ユーティリティ', 'アイアン', 'ウェッジ', 'パター', 'その他'];
 
@@ -2188,7 +2188,7 @@ function viewAccount() {
         <p class="muted small" style="margin:6px 0 0">お使いのクラブを選んで保存すると、撮影・提出のときにこのクラブから選べるようになります。</p>
         <div class="club-grid" id="club-grid">${CLUB_PRESETS.map((c) => clubChip(c, mine.includes(c))).join('')}${custom.map((c) => clubChip(c, true)).join('')}</div>
         <label for="club-custom">リストにないクラブを追加</label>
-        <div class="row"><input id="club-custom" class="grow" maxlength="20" placeholder="例：ユーティリティ 22°、52° ウェッジ">
+        <div class="row"><input id="club-custom" class="grow" maxlength="20" placeholder="例：9W、ドライビングアイアン、LW">
           <button type="button" class="btn-sub" data-action="add-club" style="flex:none">追加</button></div>
         <button class="btn-block btn-gold" type="submit">Myクラブセッティングを保存</button>
       </form>`;
