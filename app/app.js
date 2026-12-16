@@ -1135,13 +1135,13 @@ function viewPlans() {
         <li><b>プランを選んで申し込む</b><span>このページでプランを選んで「申し込む」を押します。お支払いは hacomono（LINEの予約と同じ画面）で行います。</span></li>
         <li><b>ご利用開始のご連絡</b><span>お支払いを確認できたら、スタッフがアプリを使える状態にします（目安：${esc(ACTIVATION_ETA)}）。</span></li>
         <li><b>初回カウンセリング</b><span>Zoomで20分。担当のコーチが今の悩みと目標を聞いて、目標と上達の計画を決めます（月額のプランは無料）。</span></li>
-        <li><b>毎月の動画の添削</b><span>スイング動画を送ると、コーチが線を引いて解説します。ミーティングで進み具合を確かめ、計画に沿ってドリルが届きます。</span></li>
+        <li><b>毎月の動画の添削</b><span>スイング動画を送ると、コーチが線と声で解説します。ミーティングで進み具合を確かめ、計画に沿ってドリルが届きます。</span></li>
       </ol>
       <p class="small muted" style="margin:6px 0 0">ミーティングは毎時55分から20分（例：18:55〜19:15）。使わなかった回数は、翌月末まで持ち越せます。</p>
     </section>
     <section class="card plans-compare"><h2>プランのくらべ</h2>
-      ${subs.length ? `<h3 class="pc-h">サブスクシステム <small>月額制個別指導プログラム・中級者〜上級者向け</small></h3>${cmpTable(subs)}` : ''}
-      ${lumps.length ? `<h3 class="pc-h">UCANシステム <small>期間選択型上達プログラム・初心者〜初級者向け</small></h3>${cmpTable(lumps)}` : ''}
+      ${subs.length ? `<h3 class="pc-h">サブスクシステム <small>月額制個別指導プログラム</small></h3>${cmpTable(subs)}` : ''}
+      ${lumps.length ? `<h3 class="pc-h">UCANシステム <small>期間選択型上達プログラム・一括払い</small></h3>${cmpTable(lumps)}` : ''}
       <p class="small muted" style="margin:6px 0 0">月額のプランは、初回カウンセリングが無料です。追加は、ミーティング1回6,000円・動画の添削1回5,500円（どちらのシステムでも追加できます）。料金はすべて税込です。</p>
     </section>
     <h2 class="plans-h">プランを選ぶ</h2>
@@ -1187,11 +1187,12 @@ const firstBookOpened = () => !!state.profile && local.get(`atg-first-book:${sta
 function firstSteps({ firstMeetDone, subCount, latest, readCount, practiced }) {
   if (local.get('atg-firststeps-hide')) return '';
   const p = state.profile;
+  // 初回の流れ：まず動画を1本送る → その動画をもとに初回カウンセリング
   const steps = [
-    ['初回カウンセリング（無料）を予約する', !!firstMeetDone, MEETING_URL],
     ['使い方ガイドを見る', true, '#/guide'],
     ['Myクラブを登録する', !!(p.clubs || []).length, '#/account/clubs'],
-    ['はじめての撮影・提出', subCount > 0, '#/submit'],
+    ['1本目の動画を撮って送る', subCount > 0, '#/submit'],
+    ['初回カウンセリングを予約する', !!firstMeetDone, MEETING_URL],
     ['届いたレッスンを見る', readCount > 0 || !!latest?.read_at, latest ? `#/lesson/${latest.id}` : ''],
     ['練習をチェックする', practiced, latest?.practice ? `#/lesson/${latest.id}` : '#/drills'],
     ['ホーム画面に追加する', isStandalone() || !!local.get('atg-install-dismissed'), '#/install'],
@@ -1214,7 +1215,7 @@ function firstSteps({ firstMeetDone, subCount, latest, readCount, practiced }) {
 }
 
 // ホームの一番上に出す「次にやること」（そのときいちばん大事なことを1つだけ）
-function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, nextMeet, firstMeetDone = true }) {
+function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, nextMeet, firstMeetDone = true, subCount = 1 }) {
   const p = state.profile;
   const meetAt = nextMeet?.scheduled_at || p.next_meeting_at;
   const meetSoon = meetAt && new Date(meetAt).getTime() > Date.now() - 2 * 3600000 && new Date(meetAt).getTime() < Date.now() + 36 * 3600000;
@@ -1231,8 +1232,9 @@ function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, n
   // ミーティングの5分前から終わるまでは、何よりも先に「ミーティングに参加する」を大きく出す
   if (nextMeet && meetingLive(nextMeet)) return joinNow(nextMeet);
   if (state.handoff) return card('📹', 'SwingFrame で撮った動画を送りましょう', 'このままコーチに送れます', '#/submit/swingframe', '送る', 'video');
-  // 初回カウンセリング（無料）がまだ：まずはコーチと目標・ロードマップを決める
-  if (!firstMeetDone) return card('🗓', '初回カウンセリング（無料）を予約しましょう', 'Zoomで担当のコーチと話して、目標とロードマップを決めます', MEETING_URL, '予約する', 'meeting', true).replace('<a class="next-action', '<a data-first-book class="next-action');
+  // 初回カウンセリングがまだ：まず1本目の動画を送ってもらい、その動画をもとにカウンセリングする
+  if (!firstMeetDone && !subCount) return card('📹', 'まずは1本目の動画を送りましょう', '送っていただいた動画をもとに、初回カウンセリングで目標とロードマップを決めます', '#/submit', '撮影・提出へ', 'video');
+  if (!firstMeetDone) return card('🗓', '初回カウンセリングを予約しましょう', '送っていただいた動画をもとに、Zoomで担当のコーチと目標とロードマップを決めます', MEETING_URL, '予約する', 'meeting', true).replace('<a class="next-action', '<a data-first-book class="next-action');
   if (latest && !latest.read_at) return card('✉', '新しいレッスンが届いています', `「${esc(latest.title)}」`, `#/lesson/${latest.id}`, '見る', 'lesson');
   if (rmNow && !rmNow.seen_at) return card('🎯', '今月のドリルが公開されました', esc(rmNow.theme || rmNow.drills?.title || ''), '#/drills', '見る', 'drill');
   if (meetSoon) return preTodo
@@ -1355,7 +1357,7 @@ async function viewMemberHome() {
       <div class="hh-top">${plan ? `<span class="pill">${esc(plan.name)}</span>` : ''}<a class="hh-badge" href="#/badges">🏅 バッジ</a>${celes.length ? `<a class="hh-badge" href="#/celebrations">🏆 お祝い ${celes.length}</a>` : ''}${(() => { const d = new Date(); return `<time class="hh-date" datetime="${today()}">${d.getMonth() + 1}/${d.getDate()}<small>（${WEEK[d.getDay()]}）</small></time>`; })()}</div>
       <h1>${esc(p.name)}さん、${firstHomeVisit(p.id) ? 'ようこそ。' : 'おかえりなさい。'}</h1>
       <div class="hh-goal"><span>目標</span><b>${esc(p.goal || '未設定')}</b>${themeOfMonth(p, rmNow) ? `<small>今月のテーマ：${esc(themeOfMonth(p, rmNow))}</small>` : ''}</div>
-      ${nextAction({ latest, rmNow, practicedToday, cr, pending: subs, tasks, done, nextMeet, firstMeetDone })}
+      ${nextAction({ latest, rmNow, practicedToday, cr, pending: subs, tasks, done, nextMeet, firstMeetDone, subCount })}
     </div>
     </div>
     ${fsTop ? `<div class="blk fs-top" style="--o:2">${fsHtml}</div>` : ''}
@@ -2605,21 +2607,9 @@ function viewGuide() {
   const first = !state.profile.onboarded_at;
   return header('使い方ガイド', first ? '' : 'menu') + `<div class="content guide">
     ${first ? `<div class="hero"><div class="eyebrow">Welcome</div><h1>${esc(state.profile.name || '')}さん、ようこそ。</h1>
-      <p style="margin:0">ご利用いただけるようになりました。レッスンの受け方を4つのステップでご紹介します。<br>まずは<b>初回カウンセリング（無料）</b>を予約しましょう。</p></div>` : ''}
+      <p style="margin:0">ご利用いただけるようになりました。レッスンの受け方を4つのステップでご紹介します。<br>まずは<b>スイング動画を1本</b>撮って送りましょう。その動画をもとに、初回カウンセリングで目標とロードマップを決めます。</p></div>` : ''}
     <section class="card guide-step">
       <div class="step-no"><span>STEP</span>1</div>
-      <h2>初回カウンセリングを予約する <small>Zoom（ビデオ通話アプリ）で、担当のコーチと話します。初回カウンセリングは無料です</small></h2>
-      <ol>
-        <li>下のボタンか、ホームの「<b>ミーティングを予約する</b>」から予約します（LINEの予約と同じhacomonoの画面が開きます）</li>
-        <li>初回カウンセリングでは、今の悩みと目標を聞いて、<b>3・6・12か月の目標とロードマップ</b>を一緒に決めます</li>
-        <li>ミーティングは毎時55分に始まります（例：18:55〜19:15）。日時が決まると、ホームの「次回のミーティング」に、終わりの時刻まで表示されます</li>
-        <li>ミーティングの5分前になると、ホームのいちばん上に「<b>▶ ミーティングに参加する</b>」が出ます。2回目からも同じ流れで、ミーティングのまとめはメニューの「ミーティングのまとめ」で見返せます</li>
-      </ol>
-      ${bookBtn()}
-      <p class="small" style="margin:8px 0 0">${zoomHelpLink()}</p>
-    </section>
-    <section class="card guide-step">
-      <div class="step-no"><span>STEP</span>2</div>
       <h2>動画を撮る <small>このアプリの撮影機能「SwingFrame」を使います</small></h2>
       <ol>
         <li>下のメニューの「<b>撮影・提出</b>」→「<b>SwingFrame で撮影する</b>」を押します</li>
@@ -2635,14 +2625,26 @@ function viewGuide() {
         </ul></div>
     </section>
     <section class="card guide-step">
-      <div class="step-no"><span>STEP</span>3</div>
-      <h2>撮影・提出</h2>
+      <div class="step-no"><span>STEP</span>2</div>
+      <h2>撮影・提出 <small>最初の1本は、初回カウンセリングの前に送ります</small></h2>
       <ol>
         <li>下のメニューの「<b>撮影・提出</b>」を開く</li>
         <li>SwingFrame から届いた動画を確認する（カメラロールの動画を提出するときは「<b>動画を選ぶ</b>」から選ぶ）</li>
         <li>クラブ・撮影方向・お悩みを入力して「<b>動画を送信する</b>」</li>
       </ol>
       <p class="muted small" style="margin:0">送れる本数はプラン・コースによって決まっています（残りの回数はホームで確認できます）。送った動画は3か月間、履歴から見返せます。残しておきたい動画は、送った動画の画面で「☆ お気に入り」にすると消えません（3つまで）。</p>
+    </section>
+    <section class="card guide-step">
+      <div class="step-no"><span>STEP</span>3</div>
+      <h2>初回カウンセリングを予約する <small>送った動画をもとに、Zoom（ビデオ通話アプリ）で担当のコーチと話します</small></h2>
+      <ol>
+        <li>下のボタンか、ホームの「<b>ミーティングを予約する</b>」から予約します（LINEの予約と同じhacomonoの画面が開きます）</li>
+        <li>1本目の動画を送ったら予約します。初回カウンセリングでは、送っていただいた動画をもとに今の悩みと目標を聞いて、<b>3・6・12か月の目標とロードマップ</b>を一緒に決めます</li>
+        <li>ミーティングは毎時55分に始まります（例：18:55〜19:15）。日時が決まると、ホームの「次回のミーティング」に、終わりの時刻まで表示されます</li>
+        <li>ミーティングの5分前になると、ホームのいちばん上に「<b>▶ ミーティングに参加する</b>」が出ます。2回目からは、お好きなタイミングで予約できます。ミーティングのまとめはメニューの「ミーティングのまとめ」で見返せます</li>
+      </ol>
+      ${bookBtn()}
+      <p class="small" style="margin:8px 0 0">${zoomHelpLink()}</p>
     </section>
     <section class="card guide-step">
       <div class="step-no"><span>STEP</span>4</div>
@@ -4278,7 +4280,7 @@ function chartPane({ m, karte, entries, admins, lessons, meetings, roadmap, goal
       <label for="ch-focus">いま取り組んでいる課題</label><textarea id="ch-focus" name="focus" rows="2" maxlength="500" placeholder="例：アドレスの前傾を安定させる（10月〜）">${esc(k.focus || '')}</textarea>
       <label for="ch-policy">指導方針・申し送り</label><textarea id="ch-policy" name="policy" rows="3" maxlength="1000" placeholder="例：理屈より体で覚えるタイプ。一度に伝えることは1つに絞る。腰痛があるので回数の多い素振りは避ける">${esc(k.policy || '')}</textarea>
       <button class="btn-block btn-sub" type="submit"${ready ? '' : ' disabled'}>基本情報を保存する</button>
-      <p class="muted small" style="margin:4px 0 0">その後の添削・ミーティングは、手の空いているコーチが対応します（担当は固定しません）。担当プロを変えると、「引き継ぎ」の記録が自動で残ります。</p>
+      <p class="muted small" style="margin:4px 0 0">その後の添削・ミーティングは、その時間に出勤しているコーチが対応します（担当は固定しません。会員向けの表記は「PGAプロ・コーチのチームで対応」）。担当プロを変えると、「引き継ぎ」の記録が自動で残ります。</p>
     </form>
 
     <div class="section-title"><h2>指導記録を書く</h2></div>
