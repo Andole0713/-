@@ -1436,7 +1436,7 @@ async function viewMemberHome() {
             : `<span class="rmp-lead">今日の練習</span>`}
           <button type="button" class="rmp-cal" data-action="practice-cal">📅 詳細</button>
         </div>
-        ${practicedToday ? '' : shotPad(rmNow.id, today())}` : ''}
+        ${practicedToday ? '' : shotPad(rmNow.id, today(), rmDays)}` : ''}
       ${lp.length ? `<div class="mp-group"><p class="mp-h">レッスン「${esc(latest.title)}」の練習 <a href="#/lesson/${latest.id}">レッスンを見る ›</a></p>${drillList(latest.practice, latest.practice_done || [], latest.id)}</div>` : ''}
       ${tasks.length ? `<div class="mp-group"><p class="mp-h">コーチからの課題</p>${tasks.map((t) => `<button type="button" class="task${t.done ? ' done' : ''}" data-action="toggle-task" data-id="${t.id}" data-done="${t.done}" aria-pressed="${t.done}">
         <span class="check">${t.done ? '✓' : ''}</span><span><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div></span></button>`).join('')}</div>` : ''}
@@ -1490,17 +1490,23 @@ async function viewMemberHome() {
 //   引っ張る操作が苦手な人のために「タップで記録」も置く
 const SHOT_MAX = 74, SHOT_TH = 38;
 const SHOT_FIRE = '<svg class="shot-fire" width="140" height="240" viewBox="0 0 140 240" aria-hidden="true"><defs><linearGradient id="shot-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6c8"/><stop offset="0.18" stop-color="#ffc23a"/><stop offset="0.45" stop-color="#ff7417"/><stop offset="0.75" stop-color="#c8321a" stop-opacity="0.6"/><stop offset="1" stop-color="#5a1208" stop-opacity="0"/></linearGradient><filter id="shot-wisp" x="-40%" y="-20%" width="180%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.07 0.018" numOctaves="2" seed="1" result="n"><animate attributeName="seed" values="1;2;3;4;5;6" dur="0.6s" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" in2="n" scale="22" xChannelSelector="R" yChannelSelector="G" result="d"/><feGaussianBlur in="d" stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="d"/></feMerge></filter><filter id="shot-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter></defs><g filter="url(#shot-wisp)" fill="url(#shot-gr)"><path d="M44.0,29.3 C38.0,77.3 37.0,113.3 39.0,149.3 C41.0,113.3 54.0,77.3 54.0,29.3 Z"/><path d="M47.0,31.0 C41.6,97.0 47.2,146.5 50.0,196.0 C52.8,146.5 64.0,97.0 61.0,31.0 Z"/><path d="M55.0,32.0 C53.2,88.0 64.6,130.0 67.0,172.0 C69.4,130.0 72.4,88.0 67.0,32.0 Z"/><path d="M60.0,32.4 C54.6,106.4 62.8,161.9 66.0,217.4 C69.2,161.9 80.2,106.4 76.0,32.4 Z"/><path d="M69.0,32.3 C67.8,92.3 80.6,137.3 83.0,182.3 C85.4,137.3 87.0,92.3 81.0,32.3 Z"/><path d="M75.0,31.7 C71.7,99.7 82.2,150.7 85.0,201.7 C87.8,150.7 94.1,99.7 89.0,31.7 Z"/><path d="M83.0,30.5 C83.6,80.5 98.0,118.0 100.0,155.5 C102.0,118.0 99.6,80.5 93.0,30.5 Z"/><path d="M88.0,28.0 C83.8,66.0 84.4,94.5 86.0,123.0 C87.6,94.5 96.6,66.0 96.0,28.0 Z"/><path d="M43.0,28.0 C41.8,64.0 49.4,91.0 51.0,118.0 C52.6,91.0 54.6,64.0 51.0,28.0 Z"/></g><circle cx="70" cy="32" r="24" fill="none" stroke="#ff8a1e" stroke-width="6" filter="url(#shot-glow)"/><circle cx="70" cy="32" r="23" fill="none" stroke="#ffd36a" stroke-width="2" opacity="0.9" filter="url(#shot-wisp)"/></svg>';
-function shotPad(item, day) {
+function shotPad(item, day, n = null) {
   return `<div class="shot" data-item="${esc(item)}" data-day="${esc(day)}" style="--p:0;--dy:0">
+    <div class="shot-scene" aria-hidden="true">
+      <span class="shot-light l"></span><span class="shot-light r"></span>
+      <svg class="shot-target" width="160" height="70" viewBox="0 0 160 70"><ellipse cx="80" cy="52" rx="74" ry="14" fill="#1d4a31"/><ellipse cx="80" cy="52" rx="50" ry="9.5" fill="#24583a"/><ellipse cx="80" cy="52" rx="26" ry="5" fill="#2d6a45"/><line x1="80" y1="52" x2="80" y2="10" stroke="#f3ead2" stroke-width="1.6"/><path d="M80 10 L100 16 L80 22 Z" fill="#d9b56a"/><text x="146" y="40" fill="#9fb8a6" font-size="10" text-anchor="end" font-family="sans-serif">100Y</text></svg>
+      <span class="shot-turf"></span>
+    </div>
     <div class="shot-dark" aria-hidden="true"></div>
-    <p class="shot-cap"><b>下に引っ張って離す</b>と練習を記録</p>
+    <div class="shot-top"><span class="shot-chip">⛳ 今日の1球</span>${n != null ? `<span class="shot-count">今月 <b>${n}</b> 日練習</span>` : ''}</div>
     <div class="shot-stage">
-      <div class="shot-gauge" aria-hidden="true"><i></i></div>
+      <div class="shot-gauge" aria-hidden="true"><span>POWER</span><i></i></div>
       <div class="shot-trail" aria-hidden="true"></div><div class="shot-burst" aria-hidden="true"></div>
       <div class="shot-tee" aria-hidden="true"></div><div class="shot-arrow" aria-hidden="true">↓</div>
       <div class="shot-mover">${SHOT_FIRE}<div class="shot-embers" aria-hidden="true"><i style="--x:2px;--y:30px;--dx:-14.4px;--d:0.60s;--dl:0.00s"></i><i style="--x:32px;--y:36px;--dx:9.6px;--d:0.75s;--dl:0.09s"></i><i style="--x:14px;--y:42px;--dx:-4.8px;--d:0.90s;--dl:0.18s"></i><i style="--x:40px;--y:30px;--dx:16.0px;--d:1.05s;--dl:0.27s"></i><i style="--x:-2px;--y:36px;--dx:-17.6px;--d:0.60s;--dl:0.36s"></i><i style="--x:24px;--y:42px;--dx:3.2px;--d:0.75s;--dl:0.45s"></i><i style="--x:36px;--y:30px;--dx:12.8px;--d:0.90s;--dl:0.54s"></i><i style="--x:8px;--y:36px;--dx:-9.6px;--d:1.05s;--dl:0.63s"></i></div><div class="shot-ball" aria-hidden="true"></div></div>
     </div>
     <p class="shot-msg" aria-live="polite"></p>
+    <p class="shot-cap"><b>ボールを下に引っ張って離す</b>と、今日の練習を記録</p>
     <button type="button" class="shot-tap" data-action="shot-tap">引っ張らずにタップで記録</button>
   </div>`;
 }
@@ -2686,7 +2692,7 @@ function practiceBlock(r, days, log) {
     ${days.includes(t) ? (did
       ? `<button type="button" class="btn-block btn-sub pl-today${pop ? ' pop' : ''}" data-action="practice-today" data-item="${r.id}" aria-pressed="true">✓ 今日は練習済み</button>
     <p class="muted small" style="margin:6px 0 0">もう一度押すと、今日の記録を取り消せます。</p>`
-      : `${shotPad(r.id, t)}<p class="muted small" style="margin:0">練習した日は、ここかホームのドリル欄から記録できます。</p>`) : ''}
+      : `${shotPad(r.id, t, done.size)}<p class="muted small" style="margin:0">練習した日は、ここかホームのドリル欄から記録できます。</p>`) : ''}
   </div>`;
 }
 function reflectionForm(r, body) {
