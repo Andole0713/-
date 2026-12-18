@@ -2562,3 +2562,36 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 @keyframes sp-fade{from{opacity:0}to{opacity:1}}
 @keyframes sp-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 @media (prefers-reduced-motion:reduce){.sp-orb,.streak-pop,.sp-card,.word-day.wd-pop{animation:none}}
+
+/* 今日の用語：カードを上にスワイプすると、本のページのようにめくれて「覚えた！」 */
+.wd-stack{position:relative;perspective:1100px;margin:0 0 14px}
+.wd-stack>.word-day{margin:0;position:relative;z-index:1}
+.wd-under{position:absolute;inset:0;border-radius:16px;background:#fbf9f3;border:1px solid var(--line);box-shadow:0 4px 0 -1px #f0eadb,0 8px 0 -2px #e6dfcc}
+.word-day.wd-swipe{transform-origin:0 50%;-webkit-backface-visibility:hidden;backface-visibility:hidden;
+  transform:translateY(calc(var(--lift) * -.4px)) rotateX(calc(var(--p) * 14deg)) rotateZ(calc(var(--p) * -2deg));
+  box-shadow:0 calc(4px + var(--p) * 18px) calc(10px + var(--p) * 26px) rgba(16,38,27,calc(.06 + var(--p) * .2));
+  transition:transform .35s cubic-bezier(.3,1.5,.5,1),box-shadow .35s}
+.word-day.wd-swipe.dragging{transition:none}
+.word-day.wd-swipe.flipping{transform:translate(-30px,-60px) rotateY(-150deg) rotateZ(-6deg);opacity:0;transition:transform .6s cubic-bezier(.45,.05,.35,1),opacity .25s ease-in .35s}
+.wd-stamp{position:absolute;right:16px;top:52px;padding:3px 12px;border:3px solid var(--c-help);border-radius:10px;color:var(--c-help);font-size:19px;font-weight:800;background:rgba(255,255,255,.6);
+  transform:rotate(-12deg) scale(1.4);opacity:calc(var(--p) * .5);transition:transform .15s,opacity .15s;pointer-events:none}
+.word-day.ready .wd-stamp{transform:rotate(-12deg) scale(1);opacity:.92}
+.wd-grab{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;margin-top:12px;border-radius:12px;border:1px dashed color-mix(in srgb,var(--c-help) 45%,#fff);
+  background:#fff;color:var(--c-help);font-size:14px;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.wd-grab i{font-style:normal;font-size:18px;animation:wd-up 1.4s ease-in-out infinite}
+.word-day.dragging .wd-grab{cursor:grabbing}
+.word-day.dragging .wd-grab i{animation:none}
+.word-day .wd-tap{display:block;margin:2px auto 0;border:0 !important;border-radius:0;background:none !important;color:var(--muted);text-decoration:underline;font-size:12.5px;font-weight:400;min-height:40px;padding:0 6px;box-shadow:none;white-space:nowrap}
+.wd-swipe .wd-foot{margin-top:2px}
+.wd-swipe .wd-keep{margin-left:0}
+.wd-sparks{position:absolute;left:50%;top:45%;pointer-events:none;display:none;z-index:2}
+.wd-pop .wd-sparks{display:block}
+.wd-sparks i{position:absolute;width:8px;height:8px;margin:-4px;border-radius:50%;background:var(--c);opacity:0;animation:wd-spark .8s ease-out forwards}
+.word-day.wd-pop{animation:shot-popin .45s ease-out,wd-glow 1s ease-out}
+@keyframes wd-up{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes wd-spark{0%{transform:translate(0,0) scale(1);opacity:1}100%{transform:translate(var(--sx),var(--sy)) scale(.3);opacity:0}}
+@media (prefers-reduced-motion:reduce){.wd-grab i,.wd-sparks i,.word-day.wd-pop{animation:none}}
+
+/* ロードマップのドリル：練習の記録も引っ張って打つ */
+.practice-log .shot{margin:10px 0 6px}
+.pl-today.pop{animation:shot-popin .45s ease-out}

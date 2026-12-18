@@ -1493,7 +1493,7 @@ const SHOT_FIRE = '<svg class="shot-fire" width="140" height="240" viewBox="0 0 
 function shotPad(item, day) {
   return `<div class="shot" data-item="${esc(item)}" data-day="${esc(day)}" style="--p:0;--dy:0">
     <div class="shot-dark" aria-hidden="true"></div>
-    <p class="shot-cap">ボールを<b>下に引っ張って離す</b>と練習を記録</p>
+    <p class="shot-cap"><b>下に引っ張って離す</b>と練習を記録</p>
     <div class="shot-stage">
       <div class="shot-gauge" aria-hidden="true"><i></i></div>
       <div class="shot-trail" aria-hidden="true"></div><div class="shot-burst" aria-hidden="true"></div>
@@ -1678,18 +1678,85 @@ function wordCard() {
   const got = days.includes(ymd(new Date()));
   const streak = currentStreak(days);
   const now = new Date();
-  return `<section class="word-day cat-help" id="word-day" aria-label="今日のゴルフ用語">
+  // まだのとき：カードの下の「上にスワイプ」をつかんで持ち上げると、本のページのようにめくれて記録される
+  return `<div class="wd-stack" id="word-day">${got ? '' : '<div class="wd-under" aria-hidden="true"></div>'}<section class="word-day cat-help${got ? '' : ' wd-swipe'}" aria-label="今日のゴルフ用語" style="--p:0;--lift:0">
+    ${got ? `<span class="wd-sparks" aria-hidden="true"><i style="--sx:-90px;--sy:-60px;--c:#7aa7ff;animation-delay:0.00s"></i><i style="--sx:90px;--sy:-70px;--c:#ffd36a;animation-delay:0.02s"></i><i style="--sx:-120px;--sy:10px;--c:#a8d8b9;animation-delay:0.04s"></i><i style="--sx:120px;--sy:0px;--c:#7aa7ff;animation-delay:0.06s"></i><i style="--sx:-60px;--sy:80px;--c:#ffd36a;animation-delay:0.08s"></i><i style="--sx:70px;--sy:85px;--c:#a8d8b9;animation-delay:0.10s"></i><i style="--sx:0px;--sy:-100px;--c:#7aa7ff;animation-delay:0.12s"></i><i style="--sx:-30px;--sy:110px;--c:#ffd36a;animation-delay:0.14s"></i><i style="--sx:140px;--sy:-40px;--c:#a8d8b9;animation-delay:0.16s"></i><i style="--sx:-140px;--sy:-30px;--c:#7aa7ff;animation-delay:0.18s"></i></span>` : '<span class="wd-stamp" aria-hidden="true">覚えた！</span>'}
     <div class="wd-head"><span class="wd-badge">${icon('book')}今日のゴルフ用語</span><span class="wd-date">${now.getMonth() + 1}/${now.getDate()}</span></div>
     <span class="wd-tag c-${wd.cat}">${esc(wd.label)}</span>
     <h3>${esc(wd.w)}${wd.kana ? `<small>${esc(wd.kana)}</small>` : ''}</h3>
     <p>${esc(wd.d)}</p>
+    ${got ? '' : '<div class="wd-grab" aria-hidden="true"><i>↑</i><b class="wd-grab-t">上にスワイプで「覚えた！」</b></div><button type="button" class="wd-tap" data-action="word-flip">スワイプせずにタップで記録</button>'}
     <div class="wd-foot">
-      ${got ? `<span class="wd-done">✓ チェック済み${streak > 1 ? `　<b>${streak}</b>日連続` : ''}</span>`
-        : `<button type="button" class="btn btn-sm btn-cat cat-help" data-action="word-got">わかった！</button>${streak ? `<span class="wd-keep">${streak}日連続中</span>` : ''}`}
+      ${got ? `<span class="wd-done">✓ 覚えた！${streak > 1 ? `　<b>${streak}</b>日連続` : ''}</span>`
+        : `<span class="wd-keep">${streak ? `${streak}日連続中` : ''}</span>`}
       <a class="wd-more" href="#/help/words">用語集を見る ›</a>
     </div>
-  </section>`;
+  </section></div>`;
 }
+// ページをめくる「パサッ」→「ピコン」
+function playPageFlip() {
+  if (!soundOn()) return;
+  unlockAudio();
+  if (!audioCtx) return;
+  try {
+    const c = audioCtx, t = c.currentTime + 0.02;
+    const len = Math.floor(c.sampleRate * 0.22), buf = c.createBuffer(1, len, c.sampleRate), ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / len) ** 1.5;
+    const n = c.createBufferSource(); n.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(4200, t); f.frequency.exponentialRampToValueAtTime(1200, t + 0.22);
+    const g = c.createGain(); g.gain.value = 0.55;
+    n.connect(f).connect(g).connect(c.destination); n.start(t);
+    chime(c, c.destination, t + 0.28, [880, 1320], 0.08, 0.22);
+  } catch { /* noop */ }
+}
+const WD_MAX = 120, WD_TH = 60;
+function setWordLift(card, lift, dragging) {
+  const p = Math.min(lift / WD_MAX, 1);
+  card.style.setProperty('--lift', lift.toFixed(1));
+  card.style.setProperty('--p', p.toFixed(3));
+  card.classList.toggle('ready', lift >= WD_TH);
+  const t = card.querySelector('.wd-grab-t');
+  if (t) t.textContent = lift >= WD_TH ? '離すとめくれます！' : dragging ? 'もう少し上へ' : '上にスワイプで「覚えた！」';
+}
+function flipWord(card) {
+  if (!card || card.classList.contains('flipping')) return;
+  card.classList.remove('dragging');
+  card.classList.add('flipping');
+  haptic(25); playPageFlip();
+  state.wordFlip = true;
+  setTimeout(() => actions['word-got'](), 620);
+}
+let wdDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const grab = e.target.closest?.('.wd-grab');
+  if (!grab) return;
+  const card = grab.closest('.word-day');
+  if (!card || card.classList.contains('flipping')) return;
+  e.preventDefault();
+  try { grab.setPointerCapture(e.pointerId); } catch { /* noop */ }
+  unlockAudio();
+  wdDrag = { card, y0: e.clientY, lift: 0, step: 0, id: e.pointerId };
+  card.classList.add('dragging');
+});
+document.addEventListener('pointermove', (e) => {
+  if (!wdDrag || e.pointerId !== wdDrag.id) return;
+  const lift = Math.max(0, Math.min(WD_MAX, wdDrag.y0 - e.clientY));
+  const step = Math.floor(lift / 30);
+  if (step > wdDrag.step) haptic(step === 2 ? 18 : 8); // 「覚えた！」のハンコが押されるところで少し強く
+  wdDrag.step = step; wdDrag.lift = lift;
+  setWordLift(wdDrag.card, lift, true);
+});
+const endWord = (e) => {
+  if (!wdDrag || e.pointerId !== wdDrag.id) return;
+  const { card, lift } = wdDrag;
+  wdDrag = null;
+  if (lift >= WD_TH && e.type === 'pointerup') { flipWord(card); return; }
+  card.classList.remove('dragging');
+  setWordLift(card, 0, false);
+};
+document.addEventListener('pointerup', endWord);
+document.addEventListener('pointercancel', endWord);
 async function viewBadges() {
   const { list, now } = await loadBadges();
   const got = list.filter((b) => b.got).length;
@@ -2610,12 +2677,16 @@ function practiceBlock(r, days, log) {
   const done = new Set(log);
   const t = today();
   const did = done.has(t);
+  const pop = did && !!state.practicePop;
+  if (pop) state.practicePop = false;
   return `<div class="practice-log" data-item="${r.id}">
     <div class="between"><b class="small">練習した日 <span class="pl-count">${done.size}</span>日</b>
       <button type="button" class="btn-sm btn-sub" data-action="practice-cal">📅 カレンダー</button></div>
     <div class="pl-days" aria-label="練習した日">${days.map((d) => `<i class="${done.has(d) ? 'on' : ''}${d === t ? ' today' : ''}${d > t ? ' future' : ''}" data-day="${d}" title="${fmtMD(d)}"></i>`).join('')}</div>
-    ${days.includes(t) ? `<button type="button" class="btn-block ${did ? 'btn-sub' : 'btn-gold'} pl-today" data-action="practice-today" data-item="${r.id}" aria-pressed="${did}">${did ? '✓ 今日は練習済み' : '✓ 今日練習した'}</button>
-    <p class="muted small" style="margin:6px 0 0">練習した日は、ここかホームのドリル欄から記録できます（もう一度押すと取り消せます）。</p>` : ''}
+    ${days.includes(t) ? (did
+      ? `<button type="button" class="btn-block btn-sub pl-today${pop ? ' pop' : ''}" data-action="practice-today" data-item="${r.id}" aria-pressed="true">✓ 今日は練習済み</button>
+    <p class="muted small" style="margin:6px 0 0">もう一度押すと、今日の記録を取り消せます。</p>`
+      : `${shotPad(r.id, t)}<p class="muted small" style="margin:0">練習した日は、ここかホームのドリル欄から記録できます。</p>`) : ''}
   </div>`;
 }
 function reflectionForm(r, body) {
@@ -6085,14 +6156,16 @@ const actions = {
       const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
     });
   },
+  'word-flip': (el) => flipWord(el.closest('.wd-stack')?.querySelector('.word-day')),
   'word-got': async () => {
     const key = ymd(new Date());
     local.set('atg-word-days', JSON.stringify(localWordDays().filter((d) => d !== key).concat(key).slice(-120)));
     state.wordDays = [...new Set([...(state.wordDays || []), key])].sort();
     const card = Object.assign(document.createElement('div'), { innerHTML: wordCard() }).firstElementChild;
-    card.classList.add('wd-pop'); // 「わかった！」の軽いお祝い（光って小さく跳ねる）
+    card.querySelector('.word-day')?.classList.add('wd-pop'); // めくったあと：光って小さく跳ね、粒が飛び散る
     document.getElementById('word-day')?.replaceWith(card);
-    haptic(15); playChime([880, 1320], 0.08, 0.2);
+    if (!state.wordFlip) { haptic(15); playChime([880, 1320], 0.08, 0.2); }
+    state.wordFlip = false;
     await sb.from('word_checks').upsert({ member_id: state.profile.id, checked_on: key }, { onConflict: 'member_id,checked_on', ignoreDuplicates: true }).then(() => {}, () => {});
     checkNewBadges('word');
   },
@@ -6833,6 +6906,7 @@ const actions = {
       el.textContent = on ? '✓ 今日は練習済み' : '✓ 今日練習した';
       el.classList.toggle('btn-gold', !on); el.classList.toggle('btn-sub', on);
       if (on) { haptic(20); playChime(); toast('ナイス練習！記録しました⛳'); checkNewBadges('drill'); }
+      else { toast('今日の練習の記録を取り消しました'); render(); }
     } catch (e) { toast('記録できませんでした', true); }
     el.disabled = false;
   },
