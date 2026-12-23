@@ -271,6 +271,7 @@ const vibOn = () => local.get('atg-vib') !== 'off';
 let hapEl = null;
 function haptic(ms = 10) {
   if (!vibOn()) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return; // まだ画面に触れていないときは鳴らさない
   try { if (typeof navigator.vibrate === 'function') { navigator.vibrate(ms); return; } } catch { /* noop */ }
   try {
     if (!isIOS()) return;
@@ -1801,12 +1802,75 @@ async function viewBadges() {
 }
 
 // ---------- スイング採点 ----------
-// コーチが P1〜P10 の場面ごとに「クラブ・上半身・下半身」を100点満点で採点する。毎回、前回の点数から変わったところだけ付け直す
-// 会員には、P1〜P10 を重ねた1つのスイングのシルエットと、色分け（赤→黄→緑→青→虹）で見せる
-// 4つのパターン（範囲）の名前と採点の基準は未定。決まったら SWING_PATTERNS を書き換える
-const SWING_P = [['P1', 'アドレス'], ['P2', 'テークバック（クラブが水平）'], ['P3', 'バックスイング（左腕が水平）'], ['P4', 'トップ'], ['P5', '切り返し（左腕が水平）'],
-  ['P6', 'ダウンスイング（クラブが水平）'], ['P7', 'インパクト'], ['P8', 'フォロー（クラブが水平）'], ['P9', 'フォロー（右腕が水平）'], ['P10', 'フィニッシュ']];
-const SWING_PARTS = ['クラブ', '上半身', '下半身'];
+// 店舗の「可視化カルテ評価基準」のチェック項目をそのまま使う。コーチは「できている」項目にチェックを付けるだけで、点数は自動で足し算される
+//   ・P1〜P10 の合計が「スイング点（100点満点）」。どのクラブの動画でも同じ項目で付け直していく
+//   ・場面ごとの色分けは「取れた点数÷満点」。スイング点で10段階のスイングレベルを決める
+//   ・アプローチ・バンカーは点数に入れず、できたらバッジにする
+//   ・保存の形：swing_scores.scores = { v: 2, checks: ['P1-1', ...] }（v がない古い行は、P×3項目の0〜100点）
+const SWING_P = [['P1', 'アドレス'], ['P2', 'テークバック（シャフトが地面と平行）'], ['P3', 'バックスイング（左腕が地面と平行）'], ['P4', 'トップ'], ['P5', '切り返し（左腕が地面と平行）'],
+  ['P6', 'ダウンスイング（シャフトが地面と平行）'], ['P7', 'インパクト'], ['P8', 'フォロー（シャフトが地面と平行）'], ['P9', 'フォロー（右腕が地面と平行）'], ['P10', 'フィニッシュ']];
+// [場面, 部位, 点数, 項目]
+const SWING_CHECK = [
+  ['P1', '身体', 1, '左手親指がグリップの左側、右手親指は右側の上に乗っている'],
+  ['P1', '身体', 1, '顎を引いてボールを見ることができる'],
+  ['P1', '身体', 1, '母指球の上に重心を置けている'],
+  ['P1', '身体', 1, '左右の足裏の配分が5対5にできている'],
+  ['P1', '身体', 1, '前傾できている（反り腰になりすぎない）'],
+  ['P1', '身体', 1, '肘は少し曲げられている'],
+  ['P1', '身体', 1, '手首は撓屈している'],
+  ['P1', '身体', 1, '手の位置が、体からこぶし1.5個分のところにある'],
+  ['P1', '身体', 1, '後方から見て、背骨の角度が30°〜45°の間'],
+  ['P1', '身体', 1, '前方から見て、背骨が中心にある'],
+  ['P2', '上半身', 3, '左肩・腕・クラブを同時に始動できている'],
+  ['P2', '上半身', 2, '左腕は伸び、右肘は外旋している'],
+  ['P2', '上半身', 2, 'グリップエンドからへそまでの間隔が、アドレスのときと同じ'],
+  ['P2', '下半身', 2, '右膝の位置をキープできている'],
+  ['P2', '下半身', 2, '足裏の重心は内側（母指球）'],
+  ['P2', '下半身', 2, '骨盤は右に回旋している'],
+  ['P2', 'クラブ', 3, 'トゥが前傾の角度くらいになっている'],
+  ['P2', 'クラブ', 2, 'シャフトが目標線に対して平行'],
+  ['P2', 'クラブ', 2, 'シャフトの高さがおへそくらい'],
+  ['P3', '上半身', 2, '両腕が体の正面にある'],
+  ['P3', '上半身', 2, '手首は背屈している'],
+  ['P3', '上半身', 2, '手首は撓屈している'],
+  ['P3', '上半身', 2, '右肘は曲げられている'],
+  ['P3', '下半身', 2, '右膝の位置をキープできている'],
+  ['P3', '下半身', 2, '足裏の重心を内側にキープできている'],
+  ['P3', '下半身', 2, '右足裏の重心がかかと寄りにかかっている'],
+  ['P3', '下半身', 2, 'おへそが中心より右を向いている'],
+  ['P3', 'クラブ', 2, '後方から見て、斜め45°にクラブを上げられている'],
+  ['P3', 'クラブ', 2, '前方から見て、45°〜90°にクラブを上げられている'],
+  ['P4', '上半身', 5, '右前腕が地面に対して垂直'],
+  ['P4', '上半身', 5, '右肘の位置が右肩の高さに収まっている'],
+  ['P4', 'クラブ', 5, '後方から見て、クラブヘッドが手より背中側に見える'],
+  ['P4', 'クラブ', 5, 'シャフトが目標線に対して平行'],
+  ['P5', '身体', 3, '右肘と右わき腹がくっついている'],
+  ['P5', 'クラブ', 3, 'シャフトが目標線に対してスクエア、またはインサイドから下りている'],
+  ['P6', '身体', 2, '右肩が左肩より後ろにある'],
+  ['P6', 'クラブ', 2, 'シャフトが前腕と重なるように45°〜30°'],
+  ['P6', 'クラブ', 2, 'トゥが前傾の角度くらいになっている'],
+  ['P7', '身体', 3, 'インパクトの瞬間に両上腕が体にくっついている'],
+  ['P7', 'クラブ', 3, 'インパクトの瞬間に当たり負けていない'],
+  ['P7', 'クラブ', 2, 'フェースの真ん中に当たっている'],
+  ['P8', '身体', 2, '左右の上腕が体にくっついている'],
+  ['P8', 'クラブ', 2, 'シャフトが目標線に対してスクエア'],
+  ['P8', 'クラブ', 2, 'フェースの角度が90°'],
+  ['P9', '身体', 1, '左肘の角度が90°くらい'],
+  ['P9', 'クラブ', 1, 'シャフトの角度が45°くらい'],
+  ['P10', '身体', 2, '左足に体重が乗り、フィニッシュがとれている'],
+].map(([p, part, pts, text]) => ({ p, part, pts, text }));
+// 項目の番号（P1-1 など）。場面ごとに上から順に振る
+SWING_CHECK.forEach((c) => { c.id = `${c.p}-${SWING_CHECK.filter((x) => x.p === c.p).indexOf(c) + 1}`; });
+const SWING_MAX = Object.fromEntries(SWING_P.map(([id]) => [id, SWING_CHECK.filter((c) => c.p === id).reduce((s, c) => s + c.pts, 0)]));
+// アプローチ・バンカー：点数には入れず、バッジにする
+const SWING_SHORT = [
+  { id: 'A-1', ic: '🎯', title: '打ち分け', text: '低い球・高い球を打ち分けられる' },
+  { id: 'A-2', ic: '🌿', title: 'ラフから寄せる', text: 'ラフから安定して寄せられる' },
+  { id: 'A-3', ic: '🏖', title: 'バンカー脱出', text: 'バンカーから1回で出せる' },
+];
+// スイングレベル（10段階・区切りは仮。会員の平均スコアがたまったら見直す）
+const SWING_LEVELS = [['初級者1', 0], ['初級者2', 25], ['初級者3', 35], ['中級者1', 45], ['中級者2', 53], ['中級者3', 61], ['上級者1', 69], ['上級者2', 77], ['上級者3', 85], ['プロ', 93]];
+const SWING_DOWN_MARGIN = 3; // 下がるのは、今のレベルの区切りより3点以上下回ったときだけ（1回に1段まで）
 const SWING_PATTERNS = [['P2〜P7', 2, 7], ['P2〜P8', 2, 8], ['P3〜P9', 3, 9], ['P4〜P10', 4, 10]];
 const swingImg = (i) => `img/swing-p/p${i + 1}.png`;
 function swingTier(n) {
@@ -1816,109 +1880,174 @@ function swingTier(n) {
   if (n >= 40) return { name: '黄', bg: '#e9b53a', fg: '#2b2100', glow: '#d39a12' };
   return { name: '赤', bg: '#c8263a', fg: '#fff', glow: '#c8263a' };
 }
-// 点数の取り出し（入っていない項目は数えない）
-const swingVals = (row, id) => (row?.scores?.[id] || []).map(Number).filter((n) => Number.isFinite(n) && n >= 0 && n <= 100);
-const swingAvg = (a) => (a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null);
-const swingPAvg = (row, id) => swingAvg(swingVals(row, id));
-const swingTotal = (row) => swingAvg(SWING_P.flatMap(([id]) => swingVals(row, id)));
-function swingLowest(row, prev, n = 3) {
-  const all = [];
-  SWING_P.forEach(([id, name], pi) => (row?.scores?.[id] || []).forEach((v, k) => {
-    const x = Number(v); if (v === null || v === '' || !Number.isFinite(x)) return;
-    const pv = Number(prev?.scores?.[id]?.[k]);
-    all.push({ id, name, pi, k, n: x, diff: prev?.scores?.[id]?.[k] != null && Number.isFinite(pv) ? x - pv : null });
-  }));
-  return all.sort((a, b) => a.n - b.n).slice(0, n);
+const swingIsV2 = (row) => row?.scores?.v === 2;
+const swingChecks = (row) => new Set(swingIsV2(row) ? row.scores.checks || [] : []);
+// 古い形（P×3項目の0〜100点）の平均
+const swingOldAvg = (row, id) => { const a = (row?.scores?.[id] || []).map(Number).filter((n) => Number.isFinite(n)); return a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null; };
+// 場面の点数（取れた点数・満点）
+function swingPPts(row, id) {
+  if (!row) return null;
+  if (!swingIsV2(row)) { const a = swingOldAvg(row, id); return a == null ? null : { got: Math.round(a * SWING_MAX[id] / 100), max: SWING_MAX[id] }; }
+  const ch = swingChecks(row);
+  return { got: SWING_CHECK.filter((c) => c.p === id && ch.has(c.id)).reduce((s, c) => s + c.pts, 0), max: SWING_MAX[id] };
 }
-const swingDiffText = (d) => (d == null ? '' : d > 0 ? `前回から ↑${d}` : d < 0 ? `前回から ↓${-d}` : '前回と同じ');
+const swingPPct = (row, id) => { const x = swingPPts(row, id); return x ? Math.round(x.got / x.max * 100) : null; };
+function swingTotal(row) {
+  if (!row) return null;
+  if (swingIsV2(row)) return SWING_P.reduce((s, [id]) => s + swingPPts(row, id).got, 0);
+  const a = SWING_P.map(([id]) => swingOldAvg(row, id)).filter((n) => n != null);
+  return a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null;
+}
+const swingLevelOf = (n) => { let i = 0; SWING_LEVELS.forEach(([, min], k) => { if (n >= min) i = k; }); return i; };
+// これまでの採点を古い順にたどって、今のレベルを決める（上がるときはすぐ、下がるときはゆっくり）
+function swingLevels(rowsNewFirst) {
+  const out = new Map(); let lv = null;
+  [...rowsNewFirst].reverse().forEach((r) => {
+    const s = swingTotal(r); if (s == null) return;
+    const by = swingLevelOf(s);
+    if (lv == null || by > lv) lv = by;
+    else if (by < lv && s < SWING_LEVELS[lv][1] - SWING_DOWN_MARGIN) lv -= 1;
+    out.set(r.id, lv);
+  });
+  return out;
+}
+// 今回できるようになった項目（前回はなかったチェック）
+const swingGained = (cur, prev) => { if (!swingIsV2(cur) || !swingIsV2(prev)) return []; const a = swingChecks(cur), b = swingChecks(prev); return SWING_CHECK.filter((c) => a.has(c.id) && !b.has(c.id)); };
+// 次に取りたい項目：割合の低い場面から、点数の大きい未チェックの項目
+function swingNext(row, n = 3) {
+  if (!swingIsV2(row)) return [];
+  const ch = swingChecks(row);
+  return SWING_CHECK.filter((c) => !ch.has(c.id)).sort((a, b) => (swingPPct(row, a.p) - swingPPct(row, b.p)) || (b.pts - a.pts)).slice(0, n);
+}
 // シルエット：P1〜P10 を薄く重ね、選んだ場面だけ濃く、点数の色でふちどる
 function swingGhost(row, sel, cls = '') {
   const pi = SWING_P.findIndex(([id]) => id === sel);
-  const t = swingTier(swingPAvg(row, sel) ?? 0);
+  const t = swingTier(swingPPct(row, sel) ?? 0);
   return `<div class="sw-ghost ${cls}" aria-hidden="true">${SWING_P.map((_, i) => i === pi ? '' : `<img src="${swingImg(i)}" alt="">`).join('')}${pi >= 0 ? `<img class="on" src="${swingImg(pi)}" alt="" style="--glow:${t.glow}">` : ''}</div>`;
 }
+const swingLowestP = (row) => SWING_P.map(([id]) => id).sort((a, b) => (swingPPct(row, a) ?? 101) - (swingPPct(row, b) ?? 101))[0] || 'P1';
 async function loadSwingScores(memberId, limit = 2) {
   return sb.from('swing_scores').select('*').eq('member_id', memberId).order('scored_on', { ascending: false }).order('created_at', { ascending: false }).limit(limit)
     .then((r) => (r.error ? null : r.data || []), () => null);
+}
+function swingLevelBar(total, lv) {
+  const next = SWING_LEVELS[lv + 1];
+  if (!next) return '<div class="sw-lvbar"><span>最高レベルです</span></div>';
+  const lo = SWING_LEVELS[lv][1]; const pct = Math.max(0, Math.min(100, Math.round((total - lo) / (next[1] - lo) * 100)));
+  return `<div class="sw-lvbar"><div class="sw-bar"><i style="width:${pct}%;background:linear-gradient(90deg,#d9b56a,#ffd36a)"></i></div><span>${esc(next[0])} まで あと <b>${Math.max(0, next[1] - total)}</b> 点</span></div>`;
+}
+// レベルが上がったら、一度だけお祝いを出す（この端末で）
+function swingLevelUpCheck(rows) {
+  const lvs = swingLevels(rows); const cur = rows[0]; const prev = rows[1];
+  if (!cur || !prev || !lvs.has(cur.id) || !lvs.has(prev.id) || lvs.get(cur.id) <= lvs.get(prev.id)) return;
+  const key = `atg-swing-lvup:${cur.id}`; if (local.get(key)) return;
+  local.set(key, '1');
+  const name = SWING_LEVELS[lvs.get(cur.id)][0];
+  const box = Object.assign(document.createElement('div'), { className: 'streak-pop sp-drill', role: 'status' });
+  box.innerHTML = `<div class="sp-card"><div class="sp-orb" aria-hidden="true"><span>⛳</span></div><b class="sp-n" style="font-size:30px">レベルアップ！</b>
+    <span class="sp-t">スイングレベルが「${esc(name)}」になりました</span><div class="sp-actions"><button type="button" class="btn btn-sm btn-gold sp-close">やったね！</button></div></div>`;
+  box.addEventListener('click', (e) => { if (e.target === box || e.target.closest('.sp-close')) box.remove(); });
+  document.body.appendChild(box);
+  window.addEventListener('hashchange', () => box.remove(), { once: true });
+  haptic([20, 60, 20, 60, 40]); playChime([660, 880, 1100, 1320, 1760], 0.1, 0.22);
 }
 // ホーム：ようこその下の小さなカード（採点があるときだけ）
 function swingHomeCard(rows) {
   const [cur, prev] = rows || [];
   if (!cur) return '';
   const total = swingTotal(cur); const pt = swingTotal(prev);
-  const low = swingLowest(cur, prev, 2);
-  const sel = low[0]?.id || 'P1';
-  const t = swingTier(total ?? 0);
+  const lv = swingLevels(rows).get(cur.id) ?? swingLevelOf(total ?? 0);
+  const gained = swingGained(cur, prev);
+  const next = swingNext(cur, 1);
+  setTimeout(() => swingLevelUpCheck(rows), 300);
   return `<a class="sw-home" href="#/swing">
-    ${swingGhost(cur, sel, 'small')}
+    ${swingGhost(cur, swingLowestP(cur), 'small')}
     <span class="swh-body"><small>あなたのスイング採点・${fmtMD(cur.scored_on)}</small>
-      <span class="swh-total"><b style="--c:${t.glow}">${total ?? '—'}</b>点${pt != null && total != null && total !== pt ? `<em class="${total > pt ? 'up' : 'down'}">前回から ${total > pt ? '+' : ''}${total - pt}</em>` : ''}</span>
-      ${low.map((x) => `<span class="swh-low"><i style="background:${swingTier(x.n).bg}"></i>${x.id} ${SWING_PARTS[x.k]}<b>${x.n}</b></span>`).join('')}
+      <span class="swh-lv">${esc(SWING_LEVELS[lv][0])}</span>
+      <span class="swh-total"><b style="--c:${swingTier(total ?? 0).glow}">${total ?? '—'}</b>点${pt != null && total != null && total !== pt ? `<em class="${total > pt ? 'up' : 'down'}">前回から ${total > pt ? '+' : ''}${total - pt}</em>` : ''}</span>
+      ${gained.length ? `<span class="swh-low">✓ できるようになった項目 <b>${gained.length}</b></span>` : next[0] ? `<span class="swh-low">次は：${esc(next[0].p)} ${esc(next[0].text.slice(0, 16))}${next[0].text.length > 16 ? '…' : ''}</span>` : ''}
     </span><i class="swh-go" aria-hidden="true">›</i></a>`;
 }
 // 会員：スイング採点の画面
 async function viewSwing(id) {
   const p = state.profile;
   const rows = await loadSwingScores(p.id, 30);
-  if (rows === null) return header('スイング採点', 'menu') + `<div class="content">${emptyBox('📊', 'スイング採点は準備中です。')}</div>` + memberNav('menu');
-  const i = id ? rows.findIndex((r) => r.id === id) : 0;
-  const cur = rows[i < 0 ? 0 : i]; const prev = rows[(i < 0 ? 0 : i) + 1];
-  if (!cur) return header('スイング採点', 'menu') + `<div class="content">${emptyBox('📊', 'まだスイング採点はありません。<br>コーチがレッスンのときに、P1〜P10 の場面ごとに採点します。', '#/submit', '動画を送る')}</div>` + memberNav('menu');
+  const empty = (msg, href = '', btn = '') => header('スイング採点', 'menu') + `<div class="content">${emptyBox('📊', msg, href, btn)}</div>` + memberNav('menu');
+  if (rows === null) return empty('スイング採点は準備中です。');
+  const i = Math.max(0, id ? rows.findIndex((r) => r.id === id) : 0);
+  const cur = rows[i]; const prev = rows[i + 1];
+  if (!cur) return empty('まだスイング採点はありません。<br>送っていただいた動画をもとに、コーチが P1〜P10 の場面ごとにチェックします。', '#/submit', '動画を送る');
   const ids = [...new Set(Object.values(cur.drills || {}).filter(Boolean))];
   const drills = ids.length ? await sb.from('drills').select('id, title, code').in('id', ids).then((r) => r.data || [], () => []) : [];
-  state.swing = { cur, prev, drills, sel: state.swing?.cur?.id === cur.id ? state.swing.sel : (swingLowest(cur, prev, 1)[0]?.id || 'P1') };
+  state.swing = { cur, prev, drills, sel: state.swing?.cur?.id === cur.id ? state.swing.sel : swingLowestP(cur) };
   const total = swingTotal(cur); const pt = swingTotal(prev);
+  const lvs = swingLevels(rows); const lv = lvs.get(cur.id) ?? swingLevelOf(total ?? 0);
+  const gained = swingGained(cur, prev);
+  // アプローチ・バンカーのバッジ（一度でもチェックされたら取れたまま）
+  const shortGot = new Set(rows.flatMap((r) => (swingIsV2(r) ? (r.scores.checks || []).filter((x) => x.startsWith('A-')) : [])));
   const legend = [[0, '0〜39 直すところ'], [40, '40〜59'], [60, '60〜74'], [75, '75〜89'], [90, '90〜100']];
+  setTimeout(() => swingLevelUpCheck(rows), 300);
   return header('スイング採点', 'menu') + `<div class="content sw-page">
     <section class="sw-head">
       <small>${fmtDate(cur.scored_on)}の採点</small>
       <h1>あなたのスイング採点</h1>
-      <div class="sw-total"><span>総合</span><b>${total ?? '—'}</b><span>点</span>${pt != null && total != null ? `<em class="${total >= pt ? 'up' : 'down'}">${total === pt ? '前回と同じ' : `前回から ${total > pt ? '+' : ''}${total - pt}点`}</em>` : ''}</div>
+      <div class="sw-total"><span class="sw-lv">${esc(SWING_LEVELS[lv][0])}</span><b>${total ?? '—'}</b><span>点</span>${pt != null && total != null ? `<em class="${total >= pt ? 'up' : 'down'}">${total === pt ? '前回と同じ' : `前回から ${total > pt ? '+' : ''}${total - pt}点`}</em>` : ''}</div>
+      ${total != null ? swingLevelBar(total, lv) : ''}
     </section>
+    ${gained.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.text)}<em>＋${c.pts}点</em></span>`).join('')}</section>` : ''}
     <h2 class="sw-h">スイングを10の場面でチェック <small>P1〜P10 を押すと、その場面が濃く出ます</small></h2>
     <div class="sw-stage" id="sw-stage">${swingGhost(cur, state.swing.sel)}</div>
     <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(cur, state.swing.sel)}</div>
     <div id="sw-detail">${swingDetail()}</div>
-    <h2 class="sw-h">4つのパターン <small>それぞれの範囲の平均点</small></h2>
+    ${swingIsV2(cur) && swingNext(cur).length ? `<h2 class="sw-h">次に取りたい項目</h2>
+      ${swingNext(cur).map((c) => `<button type="button" class="sw-focus" data-action="swing-pick" data-p="${c.p}"><i style="background:${swingTier(swingPPct(cur, c.p) ?? 0).bg}"></i>
+        <span><b>${esc(c.p)} ${esc(c.text)}</b><small>${esc(SWING_P.find(([x]) => x === c.p)[1])}・${esc(c.part)}</small></span><span class="swf-n"><b>＋${c.pts}点</b></span></button>`).join('')}` : ''}
+    <h2 class="sw-h">4つのパターン <small>それぞれの範囲で取れた点数の割合</small></h2>
     ${SWING_PATTERNS.map(([name, a, b]) => {
-      const s = swingAvg(SWING_P.slice(a - 1, b).flatMap(([pid]) => swingVals(cur, pid)));
+      const ps = SWING_P.slice(a - 1, b).map(([pid]) => swingPPts(cur, pid)).filter(Boolean);
+      const s = ps.length ? Math.round(ps.reduce((x, y) => x + y.got, 0) / ps.reduce((x, y) => x + y.max, 0) * 100) : null;
       const t = swingTier(s ?? 0);
-      return `<div class="sw-pat"><div><b>${esc(name)}</b><span>${s ?? '—'}<small>点・${s == null ? '未採点' : t.name}</small></span></div><div class="sw-bar"><i style="width:${s ?? 0}%;background:${t.bg}"></i></div></div>`;
+      return `<div class="sw-pat"><div><b>${esc(name)}</b><span>${s ?? '—'}<small>%・${s == null ? '未採点' : t.name}</small></span></div><div class="sw-bar"><i style="width:${s ?? 0}%;background:${t.bg}"></i></div></div>`;
     }).join('')}
-    <h2 class="sw-h">今の直すポイント</h2>
-    ${swingLowest(cur, prev, 3).map((x) => `<button type="button" class="sw-focus" data-action="swing-pick" data-p="${x.id}"><i style="background:${swingTier(x.n).bg}"></i>
-      <span><b>${x.id} ${SWING_PARTS[x.k]}</b><small>${esc(x.name)}</small></span><span class="swf-n"><b>${x.n}点</b>${x.diff != null ? `<small class="${x.diff > 0 ? 'up' : x.diff < 0 ? 'down' : ''}">${swingDiffText(x.diff)}</small>` : ''}</span></button>`).join('')}
+    <h2 class="sw-h">ショートゲームのバッジ <small>アプローチ・バンカーの動画でコーチが確認します</small></h2>
+    <div class="sw-short">${SWING_SHORT.map((b) => `<div class="${shortGot.has(b.id) ? 'got' : ''}"><span>${b.ic}</span><b>${esc(b.title)}</b><small>${shortGot.has(b.id) ? '獲得！' : esc(b.text)}</small></div>`).join('')}</div>
     ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
-    <h2 class="sw-h sm">色の見方（100点満点）</h2>
+    <h2 class="sw-h sm">スイングレベル</h2>
+    <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
+    <h2 class="sw-h sm">色の見方（場面ごとに取れた点数の割合）</h2>
     <div class="sw-legend">${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
-    <p class="muted small">点数は、クラブ・上半身・下半身の3つで採点した平均です。毎回のレッスンで、変わったところだけコーチが付け直します。</p>
-    ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const s = swingTotal(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(s ?? 0).glow}">${s ?? '—'}</b></a>`; }).join('')}</div>` : ''}
+    <p class="muted small">店舗の可視化カルテと同じチェック項目（P1〜P10・合計100点）で採点しています。毎回の添削で、送っていただいた動画で見られる項目をコーチが付け直します。</p>
+    ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const s = swingTotal(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(s ?? 0).glow}">${s ?? '—'}</b><small>${lvs.has(r.id) ? esc(SWING_LEVELS[lvs.get(r.id)][0]) : ''}</small></a>`; }).join('')}</div>` : ''}
   </div>` + memberNav('menu');
 }
 function swingPButtons(cur, sel) {
   return SWING_P.map(([id, name]) => {
-    const s = swingPAvg(cur, id); const t = swingTier(s ?? 0); const on = id === sel;
-    return `<button type="button" data-action="swing-pick" data-p="${id}" aria-pressed="${on}" aria-label="${id} ${esc(name)}（${s == null ? '未採点' : `${s}点・${t.name}`}）" class="${on ? 'on' : ''}${s == null ? ' none' : ''}" style="--bg:${s == null ? '#e6e0d0' : t.bg};--fg:${s == null ? '#55524a' : t.fg}">${id}</button>`;
+    const s = swingPPct(cur, id); const t = swingTier(s ?? 0); const on = id === sel;
+    return `<button type="button" data-action="swing-pick" data-p="${id}" aria-pressed="${on}" aria-label="${id} ${esc(name)}（${s == null ? '未採点' : `${s}%・${t.name}`}）" class="${on ? 'on' : ''}" style="--bg:${s == null ? '#e6e0d0' : t.bg};--fg:${s == null ? '#55524a' : t.fg}">${id}</button>`;
   }).join('');
 }
 function swingDetail() {
   const { cur, prev, drills, sel } = state.swing;
   const name = SWING_P.find(([id]) => id === sel)?.[1] || '';
-  const s = swingPAvg(cur, sel); const ps = swingPAvg(prev, sel);
-  const d = drills.find((x) => x.id === cur.drills?.[sel]);
+  const x = swingPPts(cur, sel); const px = swingPPts(prev, sel);
+  const d = drills.find((y) => y.id === cur.drills?.[sel]);
+  const ch = swingChecks(cur);
+  const parts = [...new Set(SWING_CHECK.filter((c) => c.p === sel).map((c) => c.part))];
   return `<section class="sw-detail">
-    <div class="swd-top"><b>${sel}</b><span>${esc(name)}</span><em>平均 <b>${s ?? '—'}</b>点${s != null && ps != null && s !== ps ? `<small class="${s > ps ? 'up' : 'down'}">${s > ps ? '↑' : '↓'}${Math.abs(s - ps)}</small>` : ''}</em></div>
-    ${SWING_PARTS.map((label, k) => {
-      const v = cur.scores?.[sel]?.[k]; const n = Number(v); const has = v != null && v !== '' && Number.isFinite(n);
-      const t = swingTier(has ? n : 0);
-      return `<div class="swd-row"><div><span>${label}</span><span>${has ? `<b>${n}</b>点・${t.name}` : '未採点'}</span></div><div class="sw-bar"><i style="width:${has ? n : 0}%;background:${t.bg}"></i></div></div>`;
-    }).join('')}
+    <div class="swd-top"><b>${sel}</b><span>${esc(name)}</span><em><b>${x ? x.got : '—'}</b>/${SWING_MAX[sel]}点${x && px && x.got !== px.got ? `<small class="${x.got > px.got ? 'up' : 'down'}">${x.got > px.got ? '↑' : '↓'}${Math.abs(x.got - px.got)}</small>` : ''}</em></div>
+    ${swingIsV2(cur) ? parts.map((part) => {
+      const items = SWING_CHECK.filter((c) => c.p === sel && c.part === part);
+      const got = items.filter((c) => ch.has(c.id)).reduce((s, c) => s + c.pts, 0); const max = items.reduce((s, c) => s + c.pts, 0);
+      const t = swingTier(Math.round(got / max * 100));
+      return `<div class="swd-row"><div><span>${esc(part)}</span><span><b>${got}</b>/${max}点</span></div><div class="sw-bar"><i style="width:${Math.round(got / max * 100)}%;background:${t.bg}"></i></div>
+        <ul class="swd-checks">${items.map((c) => `<li class="${ch.has(c.id) ? 'ok' : ''}"><i aria-hidden="true">${ch.has(c.id) ? '✓' : ''}</i><span>${esc(c.text)}</span><em>${c.pts}点</em></li>`).join('')}</ul></div>`;
+    }).join('') : '<p class="muted small" style="margin:0">この採点は、前の形（0〜100点）で付けたものです。</p>'}
     ${cur.comments?.[sel] ? `<p class="swd-comment"><b>コーチより：</b>${esc(cur.comments[sel])}</p>` : ''}
     ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル（これまでにもらったドリルから）</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}
   </section>`;
 }
 
-// スタッフ：スイング採点をつける（前回の点数が入った状態から、変わったところだけ直して保存）
+// スタッフ：スイング採点をつける（前回のチェックが入った状態から、変わったところだけ直して保存）
 async function viewSwingAdmin(memberId) {
   const [m, rows, lessons, recv] = await Promise.all([
     must(sb.from('profiles').select('id, name').eq('id', memberId).maybeSingle()),
@@ -1933,32 +2062,44 @@ async function viewSwingAdmin(memberId) {
   const back = `admin/member/${memberId}`;
   if (!m) return header('スイング採点', back) + '<div class="content"><div class="empty">会員が見つかりません</div></div>' + adminNav('admin/members');
   if (rows === null) return header('スイング採点', back) + `<div class="content"><div class="notice warn-box">スイング採点のデータベースがまだ設定されていません。Supabase の SQL Editor で <b>supabase/migrations/20261223000000_swing_scores.sql</b> を実行してください。</div></div>` + adminNav('admin/members');
-  const last = rows[0];
-  const num = (v) => (v == null || v === '' ? '' : esc(String(v)));
+  const last = rows.find(swingIsV2);
+  const ch = swingChecks(last);
+  const lvs = swingLevels(rows);
   return header(`スイング採点：${m.name || ''}`, back) + `<div class="content wide">
-    <p class="page-lead">P1〜P10 の場面ごとに、クラブ・上半身・下半身を0〜100点で入れます。${last ? `前回（${fmtDate(last.scored_on)}）の点数が入っているので、<b>変わったところだけ</b>直して保存してください。` : 'はじめての採点です。'}空欄の項目は「未採点」になります。</p>
+    <p class="page-lead">店舗の可視化カルテと同じ項目です。「できている」項目にチェックを付けてください。${last ? `前回（${fmtDate(last.scored_on)}）のチェックが入っているので、<b>送られた動画で見られる項目だけ</b>付け直してください。` : 'はじめての採点は、正面と後方の両方の動画で、全部の項目を見てください。'}迷ったら「できていない」にします。</p>
     <form class="card form sw-form" data-form="swing-score" data-member="${m.id}">
       <div class="sw-form-top">
         <label>採点日<input type="date" name="scored_on" value="${today()}" required></label>
         <label>レッスン（任意）<select name="lesson_id"><option value="">—</option>${lessons.map((l, k) => `<option value="${l.id}"${k === 0 ? ' selected' : ''}>${fmtMD(l.lesson_date)} ${esc(l.title)}</option>`).join('')}</select></label>
       </div>
-      <div class="sw-grid">
-        <div class="swg-h"><span>場面</span>${SWING_PARTS.map((x) => `<span>${x}</span>`).join('')}</div>
-        ${SWING_P.map(([id, name]) => `<details class="swg-row"${last?.comments?.[id] || last?.drills?.[id] ? ' open' : ''}>
-          <summary><b>${id}<small>${esc(name)}</small></b>${SWING_PARTS.map((label, k) => `<input type="number" inputmode="numeric" min="0" max="100" step="1" name="s_${id}_${k}" value="${num(last?.scores?.[id]?.[k])}" aria-label="${id} ${label}" placeholder="—">`).join('')}</summary>
-          <div class="swg-more">
-            <label>コメント（会員に表示）<textarea name="c_${id}" rows="2" maxlength="300" placeholder="例：トップで上半身の回転が浅い。背中が目標を向くまで回そう">${esc(last?.comments?.[id] || '')}</textarea></label>
-            <label>おすすめドリル（この会員に届いたドリルから）<select name="d_${id}"><option value="">—</option>${recv.map((d) => `<option value="${d.id}"${last?.drills?.[id] === d.id ? ' selected' : ''}>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</option>`).join('')}</select></label>
-          </div></details>`).join('')}
-      </div>
-      <p class="muted small" style="margin:4px 0 0">場面の行を押すと、コメントとおすすめドリルを入れられます。</p>
+      <div class="swc-total" aria-live="polite">スイング点 <b id="swc-sum">${last ? swingTotal(last) : 0}</b> / 100　<span id="swc-lv">（${SWING_LEVELS[swingLevelOf(last ? swingTotal(last) : 0)][0]}の点数）</span></div>
+      ${SWING_P.map(([id, name]) => `<details class="swc-p"${!last || id === 'P1' ? ' open' : ''}>
+        <summary><b>${id}</b><span>${esc(name)}</span><em data-swc-p="${id}">${last ? swingPPts(last, id).got : 0}/${SWING_MAX[id]}</em></summary>
+        ${[...new Set(SWING_CHECK.filter((c) => c.p === id).map((c) => c.part))].map((part) => `<div class="swc-part">${esc(part)}</div>
+          ${SWING_CHECK.filter((c) => c.p === id && c.part === part).map((c) => `<label class="swc-item"><input type="checkbox" name="chk" value="${c.id}" data-pts="${c.pts}" data-p="${c.p}"${ch.has(c.id) ? ' checked' : ''}><span>${esc(c.text)}</span><em>${c.pts}点</em></label>`).join('')}`).join('')}
+        <div class="swg-more">
+          <label>コメント（会員に表示・任意）<textarea name="c_${id}" rows="2" maxlength="300" placeholder="例：右肘が体から離れています。わきを締めたまま下ろしましょう">${esc(last?.comments?.[id] || '')}</textarea></label>
+          <label>おすすめドリル（この会員に届いたドリルから）<select name="d_${id}"><option value="">—</option>${recv.map((d) => `<option value="${d.id}"${last?.drills?.[id] === d.id ? ' selected' : ''}>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</option>`).join('')}</select></label>
+        </div></details>`).join('')}
+      <details class="swc-p"><summary><b>⛳</b><span>アプローチ・バンカー（バッジ・点数には入りません）</span></summary>
+        ${SWING_SHORT.map((b) => `<label class="swc-item"><input type="checkbox" name="chk" value="${b.id}"${ch.has(b.id) ? ' checked' : ''}><span>${b.ic} ${esc(b.text)}</span></label>`).join('')}
+      </details>
       <label for="sw-note">全体のコメント（任意・会員に表示）</label>
       <textarea id="sw-note" name="note" rows="3" maxlength="1000">${esc(last?.note || '')}</textarea>
       <button class="btn-block btn-gold" type="submit">採点を保存して会員に表示する</button>
     </form>
-    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　総合 <b>${swingTotal(r) ?? '—'}</b>点</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
+    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　スイング点 <b>${swingTotal(r) ?? '—'}</b>${lvs.has(r.id) ? `・${esc(SWING_LEVELS[lvs.get(r.id)][0])}` : ''}</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
   </div>` + adminNav('admin/members');
 }
+// 入力中：チェックを付け外しするたびに、場面の点数・スイング点・レベルを出し直す
+function swingFormSum(f) {
+  const got = {}; let sum = 0;
+  f.querySelectorAll('input[name="chk"][data-pts]:checked').forEach((x) => { const n = Number(x.dataset.pts); sum += n; got[x.dataset.p] = (got[x.dataset.p] || 0) + n; });
+  f.querySelector('#swc-sum').textContent = sum;
+  f.querySelector('#swc-lv').textContent = `（${SWING_LEVELS[swingLevelOf(sum)][0]}の点数）`;
+  f.querySelectorAll('[data-swc-p]').forEach((e) => { e.textContent = `${got[e.dataset.swcP] || 0}/${SWING_MAX[e.dataset.swcP]}`; });
+}
+document.addEventListener('change', (ev) => { const f = ev.target.closest?.('.sw-form'); if (f && ev.target.name === 'chk') swingFormSum(f); });
 
 // 動画を送る：1画面ずつ順番に進む（動画 → クラブ → 撮影方向 → お悩み → 確認・送信）
 const WIZ_STEPS = ['動画を選ぶ', 'クラブを選ぶ', '撮影方向を選ぶ', 'お悩み・質問', '確認して送る'];
@@ -7370,24 +7511,15 @@ const actions = {
 
 const forms = {
   'swing-score': async (f) => {
-    const scores = {}, comments = {}, drills = {};
-    let any = false;
+    const checks = [...f.querySelectorAll('input[name="chk"]:checked')].map((x) => x.value);
+    const comments = {}, drills = {};
     for (const [id] of SWING_P) {
-      const v = SWING_PARTS.map((_, k) => {
-        const raw = f[`s_${id}_${k}`].value.trim();
-        if (raw === '') return null;
-        const n = Math.round(Number(raw));
-        if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error(`${id} ${SWING_PARTS[k]}：0〜100 の数字で入れてください`);
-        any = true; return n;
-      });
-      if (v.some((x) => x != null)) scores[id] = v;
       const c = f[`c_${id}`].value.trim(); if (c) comments[id] = c;
       const d = f[`d_${id}`].value; if (d) drills[id] = d;
     }
-    if (!any) throw new Error('点数を1つ以上入れてください');
     await must(sb.from('swing_scores').insert({
       member_id: f.dataset.member, lesson_id: f.lesson_id.value || null, scored_on: f.scored_on.value || today(),
-      scores, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
+      scores: { v: 2, checks }, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
     }));
     toast('採点を保存しました。会員のホームとスイング採点の画面に表示されます'); render();
   },
@@ -8037,8 +8169,6 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('.first-steps a')) local.set(FS_SEEN_KEY, '1');
   if (ev.target.closest('[data-first-book], .book-go') && state.profile) local.set(`atg-first-book:${state.profile.id}`, '1');
 }, true);
-// スイング採点の入力：点数の欄を押しても、行（コメント欄）が開いたり閉じたりしないように
-document.addEventListener('click', (ev) => { if (ev.target.matches('.swg-row>summary input')) ev.preventDefault(); });
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-action]');
   if (!el || !actions[el.dataset.action] || el.tagName === 'INPUT') return;
