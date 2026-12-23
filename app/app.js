@@ -1298,7 +1298,7 @@ function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, n
   }
   if (preTodo && new Date(nextMeet.scheduled_at).getTime() - Date.now() < 8 * DAY) return card('📝', `${esc(meetRange(nextMeet))} のミーティングの事前アンケート`, '3分ほどで終わります。前日までにお答えください', `#/meeting-pre/${nextMeet.id}`, '答える', 'meeting');
   if (cr && left > 0 && !pending.length) return card('●', `動画をあと ${left} 回 送れます`, rmNow ? 'ドリルに取り組んだスイングを撮って、コーチに見てもらいましょう' : '撮影して、そのままコーチに送れます', SWINGFRAME_URL, '撮影する', 'video');
-  if (rmNow && !practicedToday) return card('✓', '今日の練習を記録しましょう', `今月のドリル：${esc(rmNow.drills?.title || rmNow.theme || '')}`, '#/drills', '記録する', 'drill');
+  if (rmNow && !practicedToday) return card('✓', '今日の練習を記録しましょう', `今月のドリル：${esc(rmNow.drills?.title || rmNow.theme || '')}`, '#/drills', '記録する', 'drill').replace('<a class="next-action', '<a data-action="go-shot" class="next-action');
   if (tasks.length && done < tasks.length) return card('☐', `コーチからの課題があと ${tasks.length - done} 件あります`, '下の「今月の練習」で、終わったらタップしてチェック', '', '', 'lesson');
   return card('⛳', 'ラウンドしたらスコアを記録しましょう', 'ベスト・平均が自動で計算されます', '#/scores', '記録する', 'score');
 }
@@ -1406,6 +1406,10 @@ async function viewMemberHome() {
     <div class="hero hero-home">
       <div class="hh-top">${plan ? `<span class="pill">${esc(plan.name)}</span>` : ''}<a class="hh-badge" href="#/badges">🏅 バッジ</a>${celes.length ? `<a class="hh-badge" href="#/celebrations">🏆 お祝い ${celes.length}</a>` : ''}${(() => { const d = new Date(); return `<time class="hh-date" datetime="${today()}">${d.getMonth() + 1}/${d.getDate()}<small>（${WEEK[d.getDay()]}）</small></time>`; })()}</div>
       <h1>${esc(p.name)}さん、${firstHomeVisit(p.id) ? 'ようこそ。' : 'おかえりなさい。'}</h1>
+      ${(() => {
+        const dS = currentStreak(myPractice.map((x) => x.practiced_on)); const wS = currentStreak(state.wordDays || []);
+        return dS || wS ? `<a class="hh-streak" href="#/badges">${dS ? `<span>🔥 練習 <b>${dS}</b>日連続</span>` : ''}${wS ? `<span>📖 用語 <b>${wS}</b>日連続</span>` : ''}</a>` : '';
+      })()}
       <div class="hh-goal"><span>目標</span><b>${esc(p.goal || '未設定')}</b>${themeOfMonth(p, rmNow) ? `<small>今月のテーマ：${esc(themeOfMonth(p, rmNow))}</small>` : ''}</div>
       ${nextAction({ latest, rmNow, practicedToday, cr, pending: subs, tasks, done, nextMeet, firstMeetDone, subCount })}
     </div>
@@ -1430,13 +1434,11 @@ async function viewMemberHome() {
       const any = rmNow || lp.length || tasks.length;
       return `<div class="section-title cat-drill"><div><div class="eyebrow">Practice</div><h2>${icon('pen')}今月の練習</h2></div>${total ? `<span class="muted">${fin}/${total}</span>` : ''}</div>
       ${rmNow ? `<a class="mp-drill" href="#/drills"><span class="mp-ic" aria-hidden="true">🎯</span><span><small>今月のドリル${rmNow.seen_at ? '' : ' <span class="new-badge">NEW</span>'}</small><b>${esc(rmNow.drills?.title || rmNow.theme || 'ドリル')}</b></span><em>${rmDays ? `今月 ${rmDays}日` : 'まだ0日'}</em><i aria-hidden="true">›</i></a>
-        <div class="rm-practice">
-          ${practicedToday
-            ? `<span class="rmp-done${pop ? ' pop' : ''}">✓ 今日は練習済み${rmDays ? `<small>今月 ${rmDays}日目</small>` : ''}</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>`
-            : `<span class="rmp-lead">今日の練習</span>`}
+        ${practicedToday ? `<div class="rm-practice">
+          <span class="rmp-done${pop ? ' pop' : ''}">✓ 今日は練習済み${rmDays ? `<small>今月 ${rmDays}日目</small>` : ''}</span><button type="button" class="rmp-undo" data-action="rm-practice" data-item="${rmNow.id}" data-day="${today()}" data-on="0">取り消す</button>
           <button type="button" class="rmp-cal" data-action="practice-cal">📅 詳細</button>
-        </div>
-        ${practicedToday ? '' : shotPad(rmNow.id, today(), rmDays)}` : ''}
+        </div>` : ''}
+        ${practicedToday ? '' : `${shotPad(rmNow.id, today(), rmDays)}<button type="button" class="rmp-cal-link" data-action="practice-cal">📅 練習した日のカレンダー</button>`}` : ''}
       ${lp.length ? `<div class="mp-group"><p class="mp-h">レッスン「${esc(latest.title)}」の練習 <a href="#/lesson/${latest.id}">レッスンを見る ›</a></p>${drillList(latest.practice, latest.practice_done || [], latest.id)}</div>` : ''}
       ${tasks.length ? `<div class="mp-group"><p class="mp-h">コーチからの課題</p>${tasks.map((t) => `<button type="button" class="task${t.done ? ' done' : ''}" data-action="toggle-task" data-id="${t.id}" data-done="${t.done}" aria-pressed="${t.done}">
         <span class="check">${t.done ? '✓' : ''}</span><span><b>${esc(t.title)}</b><div class="muted">${esc(t.detail)}</div></span></button>`).join('')}</div>` : ''}
@@ -1491,7 +1493,8 @@ async function viewMemberHome() {
 const SHOT_MAX = 74, SHOT_TH = 38;
 const SHOT_FIRE = '<svg class="shot-fire" width="140" height="240" viewBox="0 0 140 240" aria-hidden="true"><defs><linearGradient id="shot-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6c8"/><stop offset="0.18" stop-color="#ffc23a"/><stop offset="0.45" stop-color="#ff7417"/><stop offset="0.75" stop-color="#c8321a" stop-opacity="0.6"/><stop offset="1" stop-color="#5a1208" stop-opacity="0"/></linearGradient><filter id="shot-wisp" x="-40%" y="-20%" width="180%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.07 0.018" numOctaves="2" seed="1" result="n"><animate attributeName="seed" values="1;2;3;4;5;6" dur="0.6s" repeatCount="indefinite"/></feTurbulence><feDisplacementMap in="SourceGraphic" in2="n" scale="22" xChannelSelector="R" yChannelSelector="G" result="d"/><feGaussianBlur in="d" stdDeviation="1.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="d"/></feMerge></filter><filter id="shot-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter></defs><g filter="url(#shot-wisp)" fill="url(#shot-gr)"><path d="M44.0,29.3 C38.0,77.3 37.0,113.3 39.0,149.3 C41.0,113.3 54.0,77.3 54.0,29.3 Z"/><path d="M47.0,31.0 C41.6,97.0 47.2,146.5 50.0,196.0 C52.8,146.5 64.0,97.0 61.0,31.0 Z"/><path d="M55.0,32.0 C53.2,88.0 64.6,130.0 67.0,172.0 C69.4,130.0 72.4,88.0 67.0,32.0 Z"/><path d="M60.0,32.4 C54.6,106.4 62.8,161.9 66.0,217.4 C69.2,161.9 80.2,106.4 76.0,32.4 Z"/><path d="M69.0,32.3 C67.8,92.3 80.6,137.3 83.0,182.3 C85.4,137.3 87.0,92.3 81.0,32.3 Z"/><path d="M75.0,31.7 C71.7,99.7 82.2,150.7 85.0,201.7 C87.8,150.7 94.1,99.7 89.0,31.7 Z"/><path d="M83.0,30.5 C83.6,80.5 98.0,118.0 100.0,155.5 C102.0,118.0 99.6,80.5 93.0,30.5 Z"/><path d="M88.0,28.0 C83.8,66.0 84.4,94.5 86.0,123.0 C87.6,94.5 96.6,66.0 96.0,28.0 Z"/><path d="M43.0,28.0 C41.8,64.0 49.4,91.0 51.0,118.0 C52.6,91.0 54.6,64.0 51.0,28.0 Z"/></g><circle cx="70" cy="32" r="24" fill="none" stroke="#ff8a1e" stroke-width="6" filter="url(#shot-glow)"/><circle cx="70" cy="32" r="23" fill="none" stroke="#ffd36a" stroke-width="2" opacity="0.9" filter="url(#shot-wisp)"/></svg>';
 function shotPad(item, day, n = null) {
-  return `<div class="shot" data-item="${esc(item)}" data-day="${esc(day)}" style="--p:0;--dy:0">
+  const guide = !local.get('atg-guide-shot');
+  return `<div class="shot${guide ? ' guide' : ''}" data-item="${esc(item)}" data-day="${esc(day)}" style="--p:0;--dy:0">
     <div class="shot-scene" aria-hidden="true">
       <span class="shot-light l"></span><span class="shot-light r"></span>
       <svg class="shot-target" width="160" height="70" viewBox="0 0 160 70"><ellipse cx="80" cy="52" rx="74" ry="14" fill="#1d4a31"/><ellipse cx="80" cy="52" rx="50" ry="9.5" fill="#24583a"/><ellipse cx="80" cy="52" rx="26" ry="5" fill="#2d6a45"/><line x1="80" y1="52" x2="80" y2="10" stroke="#f3ead2" stroke-width="1.6"/><path d="M80 10 L100 16 L80 22 Z" fill="#d9b56a"/><text x="146" y="40" fill="#9fb8a6" font-size="10" text-anchor="end" font-family="sans-serif">100Y</text></svg>
@@ -1503,6 +1506,7 @@ function shotPad(item, day, n = null) {
       <div class="shot-gauge" aria-hidden="true"><span>POWER</span><i></i></div>
       <div class="shot-trail" aria-hidden="true"></div><div class="shot-burst" aria-hidden="true"></div>
       <div class="shot-tee" aria-hidden="true"></div><div class="shot-arrow" aria-hidden="true"><svg width="56" height="66" viewBox="0 0 44 52"><path class="a1" d="M8 8 L22 21 L36 8"/><path class="a2" d="M8 26 L22 39 L36 26"/></svg></div>
+      ${guide ? '<div class="shot-hand" aria-hidden="true">👆<small>下に引っ張る</small></div>' : ''}
       <div class="shot-mover">${SHOT_FIRE}<div class="shot-embers" aria-hidden="true"><i style="--x:2px;--y:30px;--dx:-14.4px;--d:0.60s;--dl:0.00s"></i><i style="--x:32px;--y:36px;--dx:9.6px;--d:0.75s;--dl:0.09s"></i><i style="--x:14px;--y:42px;--dx:-4.8px;--d:0.90s;--dl:0.18s"></i><i style="--x:40px;--y:30px;--dx:16.0px;--d:1.05s;--dl:0.27s"></i><i style="--x:-2px;--y:36px;--dx:-17.6px;--d:0.60s;--dl:0.36s"></i><i style="--x:24px;--y:42px;--dx:3.2px;--d:0.75s;--dl:0.45s"></i><i style="--x:36px;--y:30px;--dx:12.8px;--d:0.90s;--dl:0.54s"></i><i style="--x:8px;--y:36px;--dx:-9.6px;--d:1.05s;--dl:0.63s"></i></div><div class="shot-ball" aria-hidden="true"></div></div>
     </div>
     <p class="shot-msg" aria-live="polite"></p>
@@ -1523,6 +1527,7 @@ function setShot(pad, dy) {
 async function fireShot(pad) {
   if (!pad || pad.classList.contains('flying')) return;
   pad.classList.remove('dragging');
+  local.set('atg-guide-shot', '1');
   pad.style.setProperty('--p', '1');
   pad.classList.add('flying', 'warm', 'max');
   pad.querySelector('.shot-msg').textContent = 'ナイスショット！';
@@ -1542,6 +1547,7 @@ document.addEventListener('pointerdown', (e) => {
   unlockAudio();
   shotDrag = { pad, y0: e.clientY, dy: 0, step: 0, id: e.pointerId };
   pad.classList.add('dragging');
+  if (pad.classList.contains('guide')) { local.set('atg-guide-shot', '1'); pad.classList.remove('guide'); pad.querySelector('.shot-hand')?.remove(); }
   setShot(pad, 0);
 });
 document.addEventListener('pointermove', (e) => {
@@ -1691,6 +1697,7 @@ function wordCard() {
     <span class="wd-tag c-${wd.cat}">${esc(wd.label)}</span>
     <h3>${esc(wd.w)}${wd.kana ? `<small>${esc(wd.kana)}</small>` : ''}</h3>
     <p>${esc(wd.d)}</p>
+    ${got || local.get('atg-guide-word') ? '' : '<div class="wd-hand" aria-hidden="true">👆<small>上にスワイプ</small></div>'}
     ${got ? '' : '<div class="wd-grab" aria-hidden="true"><i>↑</i><b class="wd-grab-t">上にスワイプで「覚えた！」</b></div><button type="button" class="wd-tap" data-action="word-flip">スワイプせずにタップで記録</button>'}
     <div class="wd-foot">
       ${got ? `<span class="wd-done">✓ 覚えた！${streak > 1 ? `　<b>${streak}</b>日連続` : ''}</span>`
@@ -1728,6 +1735,7 @@ function setWordLift(card, lift, dragging) {
 function flipWord(card) {
   if (!card || card.classList.contains('flipping')) return;
   card.classList.remove('dragging');
+  local.set('atg-guide-word', '1');
   card.classList.add('flipping');
   haptic(25); playPageFlip();
   state.wordFlip = true;
@@ -1744,6 +1752,7 @@ document.addEventListener('pointerdown', (e) => {
   unlockAudio();
   wdDrag = { card, y0: e.clientY, lift: 0, step: 0, id: e.pointerId };
   card.classList.add('dragging');
+  if (!local.get('atg-guide-word')) { local.set('atg-guide-word', '1'); card.querySelector('.wd-hand')?.remove(); }
 });
 document.addEventListener('pointermove', (e) => {
   if (!wdDrag || e.pointerId !== wdDrag.id) return;
@@ -6897,6 +6906,13 @@ const actions = {
     if (!await recordPractice(el.dataset.item, el.dataset.day, el.dataset.on === '1')) el.disabled = false;
   },
   'shot-tap': (el) => fireShot(el.closest('.shot')),
+  // 「次にやること」の「今日の練習を記録しましょう」：すぐ下のボールまで動かして、枠を光らせる
+  'go-shot': () => {
+    const pad = document.querySelector('.shot');
+    if (!pad) { go('drills'); return; }
+    pad.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    pad.classList.remove('shot-call'); void pad.offsetWidth; pad.classList.add('shot-call');
+  },
   'practice-today': async (el) => {
     const item = el.dataset.item;
     const t = today();
