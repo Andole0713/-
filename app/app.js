@@ -1502,7 +1502,7 @@ function shotPad(item, day, n = null) {
     <div class="shot-stage">
       <div class="shot-gauge" aria-hidden="true"><span>POWER</span><i></i></div>
       <div class="shot-trail" aria-hidden="true"></div><div class="shot-burst" aria-hidden="true"></div>
-      <div class="shot-tee" aria-hidden="true"></div><div class="shot-arrow" aria-hidden="true">↓</div>
+      <div class="shot-tee" aria-hidden="true"></div><div class="shot-arrow" aria-hidden="true"><svg width="56" height="66" viewBox="0 0 44 52"><path class="a1" d="M8 8 L22 21 L36 8"/><path class="a2" d="M8 26 L22 39 L36 26"/></svg></div>
       <div class="shot-mover">${SHOT_FIRE}<div class="shot-embers" aria-hidden="true"><i style="--x:2px;--y:30px;--dx:-14.4px;--d:0.60s;--dl:0.00s"></i><i style="--x:32px;--y:36px;--dx:9.6px;--d:0.75s;--dl:0.09s"></i><i style="--x:14px;--y:42px;--dx:-4.8px;--d:0.90s;--dl:0.18s"></i><i style="--x:40px;--y:30px;--dx:16.0px;--d:1.05s;--dl:0.27s"></i><i style="--x:-2px;--y:36px;--dx:-17.6px;--d:0.60s;--dl:0.36s"></i><i style="--x:24px;--y:42px;--dx:3.2px;--d:0.75s;--dl:0.45s"></i><i style="--x:36px;--y:30px;--dx:12.8px;--d:0.90s;--dl:0.54s"></i><i style="--x:8px;--y:36px;--dx:-9.6px;--d:1.05s;--dl:0.63s"></i></div><div class="shot-ball" aria-hidden="true"></div></div>
     </div>
     <p class="shot-msg" aria-live="polite"></p>
