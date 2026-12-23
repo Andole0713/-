@@ -2674,3 +2674,78 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 @media (prefers-reduced-motion:reduce){.shot-hand,.wd-hand,.shot.shot-call{animation:none}}
 .practice-log .shot-gauge{right:-22px}
 .wd-hand{left:78%}
+
+/* ===== スイング採点 ===== */
+.sw-ghost{position:relative;width:100%;aspect-ratio:1007/850}
+.sw-ghost img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.13;pointer-events:none}
+.sw-ghost img.on{opacity:1;filter:drop-shadow(0 0 2px var(--glow)) drop-shadow(0 0 5px var(--glow))}
+.sw-home{display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:12px;border-radius:16px;background:#fff;border:1px solid #e2d5b6;color:var(--ink);text-decoration:none}
+.sw-ghost.small{flex:none;width:118px;background:#fbf9f3;border-radius:10px}
+.swh-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.swh-body>small{font-size:13px;color:var(--muted)}
+.swh-total{font-size:14px}
+.swh-total b{font-size:30px;line-height:1.1;color:var(--c);margin-right:2px}
+.swh-total em{font-style:normal;font-size:13px;font-weight:700;margin-left:6px}
+.up{color:#1f8a4c!important}.down{color:#c8263a!important}
+.swh-low{display:flex;align-items:center;gap:6px;font-size:13.5px}
+.swh-low i{width:11px;height:11px;border-radius:50%;flex:none}
+.swh-low b{margin-left:auto;font-size:15px}
+.swh-go{font-style:normal;color:var(--muted);font-size:20px}
+.sw-page{max-width:640px}
+.sw-head{background:#10261b;color:#f3ead2;border-radius:16px;padding:16px 18px 18px;margin:0 0 6px}
+.sw-head small{font-size:13px;color:#d9c48f;letter-spacing:.06em}
+.sw-head h1{margin:2px 0 6px;font-size:22px}
+.sw-total{display:flex;align-items:baseline;gap:8px}
+.sw-total b{font-size:42px;line-height:1}
+.sw-total em{margin-left:auto;font-style:normal;font-weight:700;font-size:14px}
+.sw-total em.up{color:#9fe0b5!important}.sw-total em.down{color:#ffb3b3!important}
+.sw-h{font-size:17px;margin:20px 0 8px}
+.sw-h small{font-size:13px;font-weight:400;color:var(--muted);margin-left:4px}
+.sw-h.sm{font-size:15px}
+.sw-page .sw-h{color:var(--on-dark,#f3ead2)}
+.sw-page .sw-h small{color:var(--on-dark-muted,#cfe0d3)}
+.sw-stage{background:#fff;border:1px solid var(--line);border-radius:16px;padding:8px}
+.sw-ps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0 0}
+.sw-ps button{min-height:44px;border-radius:99px;font-size:15px;font-weight:800;padding:0;color:var(--fg);background:var(--bg);border:2px solid #fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw-ps button.on{border:3px solid #10261b;box-shadow:0 0 0 2px #fff inset}
+.sw-detail{margin:12px 0 0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.swd-top{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.swd-top>b{font-size:21px}.swd-top>span{font-weight:700}
+.swd-top em{margin-left:auto;font-style:normal;font-size:14px}
+.swd-top em b{font-size:21px}.swd-top em small{font-weight:700;margin-left:4px}
+.swd-row>div:first-child{display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px}
+.sw-bar{height:10px;border-radius:99px;background:#ece8dc;overflow:hidden}
+.sw-bar i{display:block;height:100%;border-radius:99px}
+.swd-comment{margin:0;font-size:14px;line-height:1.7;background:var(--paper);border-radius:10px;padding:10px 12px}
+.swd-drill{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;padding:6px 12px;border-radius:10px;border:1px solid #c9b78a;color:var(--ink);text-decoration:none}
+.swd-drill span{display:flex;flex-direction:column;gap:2px}.swd-drill small{font-size:12.5px;color:var(--muted)}
+.sw-pat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px}
+.sw-pat>div:first-child{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;font-size:15px}
+.sw-pat span{font-size:19px;font-weight:800}.sw-pat span small{font-size:13px;font-weight:400}
+.sw-focus{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 8px;color:var(--ink);box-shadow:none}
+.sw-focus>i{flex:none;width:14px;height:14px;border-radius:50%}
+.sw-focus>span:nth-child(2){flex:1;min-width:0;display:flex;flex-direction:column}
+.sw-focus small{font-size:13px;color:var(--muted)}
+.swf-n{display:flex;flex-direction:column;align-items:flex-end}.swf-n b{font-size:18px}.swf-n small{font-weight:700}
+.sw-note{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:4px 0 0}
+.sw-note p{margin:4px 0 0;font-size:14px;line-height:1.7}
+.sw-legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.sw-legend span{display:flex;align-items:center;gap:6px;font-size:13px;background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 10px 4px 6px}
+.sw-legend i{width:14px;height:14px;border-radius:50%}
+.sw-hist{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.sw-hist a{flex:none;display:flex;flex-direction:column;align-items:center;min-width:64px;padding:6px 8px;border-radius:10px;background:#fff;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:13px}
+.sw-hist a b{font-size:18px}.sw-hist a.on{border:2px solid #d9b56a}
+/* スタッフの入力 */
+.sw-form-top{display:flex;flex-wrap:wrap;gap:10px}
+.sw-form-top label{flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px}
+.sw-grid{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.swg-h,.swg-row>summary{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(56px,1fr));gap:6px;align-items:center}
+.swg-h{font-size:13px;color:var(--muted);font-weight:700;padding:0 6px}
+.swg-row{border:1px solid var(--line);border-radius:10px;background:#fff}
+.swg-row>summary{list-style:none;padding:6px;cursor:pointer}
+.swg-row>summary::-webkit-details-marker{display:none}
+.swg-row>summary b{display:flex;flex-direction:column;font-size:15px}
+.swg-row>summary b small{font-size:12px;font-weight:400;color:var(--muted)}
+.swg-row input{width:100%;min-height:44px;text-align:center;font-size:16px;padding:4px}
+.swg-more{padding:0 8px 8px;display:flex;flex-direction:column;gap:6px}
+.swg-more label{display:flex;flex-direction:column;gap:4px;font-size:13px}
