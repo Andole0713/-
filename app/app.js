@@ -2018,11 +2018,21 @@ async function viewSwing(id) {
   </div>` + memberNav('menu');
 }
 // 今の直すポイント：採点基準（項目の一覧・配点）は見せず、「どこを直して、何を練習するか」だけを出す
+// 「これから直していきたいところ」：スタッフが選んだもの（scores.focus）があればそれを、なければ自動で3つ
+//   focus = [{ id: 'P4-2' か null, text: '言い方を変えたいとき・自由に書いたとき' }]
+function swingFocus(cur) {
+  // できるようになった項目（チェックが付いた項目）は、選ばれていても出さない
+  const ch = swingChecks(cur);
+  const f = swingIsV2(cur) ? (cur.scores.focus || []).filter((x) => x && (x.id || x.text) && !(x.id && ch.has(x.id))) : [];
+  if (!f.length) return swingNext(cur, 3);
+  return f.map((x) => { const c = SWING_CHECK.find((y) => y.id === x.id); return c ? { ...c, easy: x.text || c.easy } : { p: null, easy: x.text }; });
+}
 function swingFixCard(cur, drills) {
-  const list = swingNext(cur, 3);
+  const list = swingFocus(cur);
   if (!list.length) return swingIsV2(cur) ? '<section class="sw-fix"><h2>これから直していきたいところ</h2><p>今はすべての場面がよくできています。この形をキープしましょう。</p></section>' : '';
   return `<section class="sw-fix"><h2>これから直していきたいところ</h2><p class="swx-lead">ひとつずつ、できるところから取り組んでいきましょう。</p>${list.map((c, k) => {
-    const d = drills.find((x) => x.id === cur.drills?.[c.p]);
+    const d = c.p && drills.find((x) => x.id === cur.drills?.[c.p]);
+    if (!c.p) return `<div class="swx-item"><div class="swx-head"><span class="swx-n">${k + 1}</span><span><b>${esc(c.easy)}</b></span></div></div>`;
     return `<div class="swx-item"><button type="button" class="swx-head" data-action="swing-pick" data-p="${c.p}"><span class="swx-n">${k + 1}</span><span><small>${esc(c.p)} ${esc(SWING_P.find(([x]) => x === c.p)[1])}</small><b>${esc(c.easy)}</b></span></button>
       ${cur.comments?.[c.p] ? `<p class="swx-c"><b>コーチより：</b>${esc(cur.comments[c.p])}</p>` : ''}
       ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}</div>`;
@@ -2087,6 +2097,18 @@ async function viewSwingAdmin(memberId) {
       <details class="swc-p"><summary><b>⛳</b><span>アプローチ・バンカー（バッジ・点数には入りません）</span></summary>
         ${SWING_SHORT.map((b) => `<label class="swc-item"><input type="checkbox" name="chk" value="${b.id}"${ch.has(b.id) ? ' checked' : ''}><span>${b.ic} ${esc(b.text)}</span></label>`).join('')}
       </details>
+      <div class="swf-focus">
+        <b>これから直していきたいところ（会員の画面のいちばん目立つところに出ます）</b>
+        <p class="muted small" style="margin:2px 0 6px">「自動」のままなら、点数の低い場面から、まだできていない項目を3つ自動で出します。選んだときは、選んだものだけを出します。言い方は、そのままでも、書き換えてもかまいません。</p>
+        ${[0, 1, 2].map((k) => {
+          const cur = (swingIsV2(last) && last.scores.focus?.[k]) || {};
+          const sel = cur.id || (cur.text ? '__free' : '');
+          return `<div class="swf-row"><span class="swx-n">${k + 1}</span>
+            <select name="f_id_${k}" aria-label="${k + 1}つ目の項目"><option value="">自動</option><option value="__free"${sel === '__free' ? ' selected' : ''}>自由に書く</option>
+              ${SWING_P.map(([pid, pname]) => `<optgroup label="${pid} ${esc(pname)}">${SWING_CHECK.filter((c) => c.p === pid).map((c) => `<option value="${c.id}"${sel === c.id ? ' selected' : ''}>${esc(c.easy)}</option>`).join('')}</optgroup>`).join('')}</select>
+            <input name="f_text_${k}" maxlength="120" value="${esc(cur.text || '')}" placeholder="言い方を変える・自由に書く（任意）"></div>`;
+        }).join('')}
+      </div>
       <label for="sw-note">全体のコメント（任意・会員に表示）</label>
       <textarea id="sw-note" name="note" rows="3" maxlength="1000">${esc(last?.note || '')}</textarea>
       <button class="btn-block btn-gold" type="submit">採点を保存して会員に表示する</button>
@@ -7515,6 +7537,12 @@ const actions = {
 const forms = {
   'swing-score': async (f) => {
     const checks = [...f.querySelectorAll('input[name="chk"]:checked')].map((x) => x.value);
+    // これから直していきたいところ（スタッフが選んだもの。空なら自動）
+    const focus = [0, 1, 2].map((k) => {
+      const id = f[`f_id_${k}`].value; const text = f[`f_text_${k}`].value.trim();
+      if (id === '__free') { if (!text) throw new Error(`これから直していきたいところの${k + 1}つ目：「自由に書く」を選んだときは、文を入れてください`); return { id: null, text }; }
+      return id ? { id, text } : null;
+    }).filter(Boolean);
     const comments = {}, drills = {};
     for (const [id] of SWING_P) {
       const c = f[`c_${id}`].value.trim(); if (c) comments[id] = c;
@@ -7522,7 +7550,7 @@ const forms = {
     }
     await must(sb.from('swing_scores').insert({
       member_id: f.dataset.member, lesson_id: f.lesson_id.value || null, scored_on: f.scored_on.value || today(),
-      scores: { v: 2, checks }, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
+      scores: { v: 2, checks, focus }, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
     }));
     toast('採点を保存しました。会員のホームとスイング採点の画面に表示されます'); render();
   },
