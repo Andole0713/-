@@ -1985,7 +1985,7 @@ async function viewSwing(id) {
   const gained = swingGained(cur, prev);
   // アプローチ・バンカーのバッジ（一度でもチェックされたら取れたまま）
   const shortGot = new Set(rows.flatMap((r) => (swingIsV2(r) ? (r.scores.checks || []).filter((x) => x.startsWith('A-')) : [])));
-  const legend = [[0, '0〜39% 直すところ'], [40, '40〜59%'], [60, '60〜74%'], [75, '75〜89%'], [90, '90〜100%']];
+  const legend = [[0, '0〜39% これから伸ばしたいところ'], [40, '40〜59%'], [60, '60〜74%'], [75, '75〜89%'], [90, '90〜100%']];
   setTimeout(() => swingLevelUpCheck(rows), 300);
   return header('スイング採点', 'menu') + `<div class="content sw-page">
     <div class="sw-legend top" aria-label="色の見方"><b>色の見方</b>${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
@@ -2020,10 +2020,10 @@ async function viewSwing(id) {
 // 今の直すポイント：採点基準（項目の一覧・配点）は見せず、「どこを直して、何を練習するか」だけを出す
 function swingFixCard(cur, drills) {
   const list = swingNext(cur, 3);
-  if (!list.length) return swingIsV2(cur) ? '<section class="sw-fix"><h2>今の直すポイント</h2><p>今はすべての場面がよくできています。この形をキープしましょう。</p></section>' : '';
-  return `<section class="sw-fix"><h2>今の直すポイント</h2>${list.map((c, k) => {
+  if (!list.length) return swingIsV2(cur) ? '<section class="sw-fix"><h2>これから直していきたいところ</h2><p>今はすべての場面がよくできています。この形をキープしましょう。</p></section>' : '';
+  return `<section class="sw-fix"><h2>これから直していきたいところ</h2><p class="swx-lead">ひとつずつ、できるところから取り組んでいきましょう。</p>${list.map((c, k) => {
     const d = drills.find((x) => x.id === cur.drills?.[c.p]);
-    return `<div class="swx-item"><button type="button" class="swx-head" data-action="swing-pick" data-p="${c.p}"><span class="swx-n">${k + 1}</span><span><small>${esc(c.p)} ${esc(SWING_P.find(([x]) => x === c.p)[1])}・目指す形</small><b>${esc(c.easy)}</b></span></button>
+    return `<div class="swx-item"><button type="button" class="swx-head" data-action="swing-pick" data-p="${c.p}"><span class="swx-n">${k + 1}</span><span><small>${esc(c.p)} ${esc(SWING_P.find(([x]) => x === c.p)[1])}</small><b>${esc(c.easy)}</b></span></button>
       ${cur.comments?.[c.p] ? `<p class="swx-c"><b>コーチより：</b>${esc(cur.comments[c.p])}</p>` : ''}
       ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}</div>`;
   }).join('')}</section>`;
@@ -2044,7 +2044,7 @@ function swingDetail() {
   const fix = swingIsV2(cur) ? SWING_CHECK.filter((c) => c.p === sel && !ch.has(c.id)).sort((a, b) => b.pts - a.pts).slice(0, 2) : [];
   return `<section class="sw-detail">
     <div class="swd-top"><b>${sel}</b><span>${esc(name)}</span><em class="swd-tier" style="--bg:${pct == null ? '#e6e0d0' : t.bg};--fg:${pct == null ? '#55524a' : t.fg}">${pct == null ? '未採点' : t.name}</em></div>
-    ${swingIsV2(cur) ? (fix.length ? `<div class="swd-fix"><small>この場面の直すポイント（目指す形）</small>${fix.map((c) => `<p>・${esc(c.easy)}</p>`).join('')}</div>` : '<p class="swd-good">この場面はよくできています 👍</p>') : ''}
+    ${swingIsV2(cur) ? (fix.length ? `<div class="swd-fix"><small>この場面で直していきたいところ</small>${fix.map((c) => `<p>・${esc(c.easy)}</p>`).join('')}</div>` : '<p class="swd-good">この場面はよくできています 👍</p>') : ''}
     ${cur.comments?.[sel] ? `<p class="swd-comment"><b>コーチより：</b>${esc(cur.comments[sel])}</p>` : ''}
     ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル（これまでにもらったドリルから）</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}
   </section>`;
@@ -3250,7 +3250,7 @@ function viewMenu() {
       tile('video', 'inbox', '撮影・提出', '撮った動画をコーチに送る', '#/submit'),
       tile('lesson', 'book', 'レッスン', '届いたレッスンと、送った動画の一覧', '#/history', state.unread),
       tile('drill', 'target', 'ドリル', '毎月のドリルと1年間の練習計画', '#/drills', state.drillUnread),
-      tile('lesson', 'chart', 'スイング採点', 'P1〜P10 の場面ごとの点数と、今の直すポイント', '#/swing'),
+      tile('lesson', 'chart', 'スイング採点', 'P1〜P10 の場面ごとの点数と、これから直していきたいところ', '#/swing'),
       tile('meeting', 'calendar', 'ミーティングを予約する', 'Zoomでコーチと20分話す（予約はLINEの予約と同じhacomonoの画面）', MEETING_URL, 0, true),
       tile('meeting', 'book', 'ミーティングのまとめ', 'これまでのミーティングで、コーチがまとめた内容', '#/meetings'),
     ])}

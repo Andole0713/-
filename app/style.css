@@ -2815,3 +2815,4 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .sw-fix .swx-head{box-shadow:none!important;border-radius:0!important;outline:0}
 .sw-fix .swx-head::before,.sw-fix .swx-head::after{display:none!important}
 .swc-easy{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:2px}
+.swx-lead{margin:-4px 0 0;font-size:13.5px;color:var(--muted)}
