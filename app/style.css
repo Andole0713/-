@@ -2816,3 +2816,7 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .sw-fix .swx-head::before,.sw-fix .swx-head::after{display:none!important}
 .swc-easy{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:2px}
 .swx-lead{margin:-4px 0 0;font-size:13.5px;color:var(--muted)}
+.swf-focus{border:2px solid #d9b56a;border-radius:12px;padding:10px 12px;margin:8px 0;background:#fffaf0}
+.swf-row{display:grid;grid-template-columns:26px minmax(0,1fr);gap:6px 8px;align-items:center;margin:6px 0}
+.swf-row select,.swf-row input{min-width:0;width:100%}
+.swf-row input{grid-column:2}
