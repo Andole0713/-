@@ -2820,3 +2820,6 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .swf-row{display:grid;grid-template-columns:26px minmax(0,1fr);gap:6px 8px;align-items:center;margin:6px 0}
 .swf-row select,.swf-row input{min-width:0;width:100%}
 .swf-row input{grid-column:2}
+.swf-mode{display:inline-block;font-size:12px;font-weight:800;padding:2px 10px;border-radius:99px;background:#ece8dc;color:#55524a;vertical-align:middle}
+.swf-mode.on{background:#c8263a;color:#fff}
+.swf-focus.custom{border-color:#c8263a}

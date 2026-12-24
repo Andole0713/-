@@ -2098,7 +2098,7 @@ async function viewSwingAdmin(memberId) {
         ${SWING_SHORT.map((b) => `<label class="swc-item"><input type="checkbox" name="chk" value="${b.id}"${ch.has(b.id) ? ' checked' : ''}><span>${b.ic} ${esc(b.text)}</span></label>`).join('')}
       </details>
       <div class="swf-focus">
-        <b>これから直していきたいところ（会員の画面のいちばん目立つところに出ます）</b>
+        <b>これから直していきたいところ（会員の画面のいちばん目立つところに出ます）</b> <span class="swf-mode" id="swf-mode"></span>
         <p class="muted small" style="margin:2px 0 6px">「自動」のままなら、点数の低い場面から、まだできていない項目を3つ自動で出します。選んだときは、選んだものだけを出します。言い方は、そのままでも、書き換えてもかまいません。</p>
         ${[0, 1, 2].map((k) => {
           const cur = (swingIsV2(last) && last.scores.focus?.[k]) || {};
@@ -2113,8 +2113,17 @@ async function viewSwingAdmin(memberId) {
       <textarea id="sw-note" name="note" rows="3" maxlength="1000">${esc(last?.note || '')}</textarea>
       <button class="btn-block btn-gold" type="submit">採点を保存して会員に表示する</button>
     </form>
-    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　スイング点 <b>${swingTotal(r) ?? '—'}</b>${lvs.has(r.id) ? `・${esc(SWING_LEVELS[lvs.get(r.id)][0])}` : ''}</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
+    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　スイング点 <b>${swingTotal(r) ?? '—'}</b>${lvs.has(r.id) ? `・${esc(SWING_LEVELS[lvs.get(r.id)][0])}` : ''}${swingIsCustom(r) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
   </div>` + adminNav('admin/members');
+}
+// 「これから直していきたいところ」がカスタム中（1つでも「自動」以外）か
+const swingIsCustom = (row) => swingIsV2(row) && (row.scores.focus || []).some((x) => x && (x.id || x.text));
+function swingFocusMode(f) {
+  const custom = [0, 1, 2].some((k) => f[`f_id_${k}`]?.value);
+  const el = f.querySelector('#swf-mode'); if (!el) return;
+  el.textContent = custom ? '✎ カスタム中' : '自動';
+  el.classList.toggle('on', custom);
+  f.querySelector('.swf-focus')?.classList.toggle('custom', custom);
 }
 // 入力中：チェックを付け外しするたびに、場面の点数・スイング点・レベルを出し直す
 function swingFormSum(f) {
@@ -2124,7 +2133,11 @@ function swingFormSum(f) {
   f.querySelector('#swc-lv').textContent = `（${SWING_LEVELS[swingLevelOf(sum)][0]}の点数）`;
   f.querySelectorAll('[data-swc-p]').forEach((e) => { e.textContent = `${got[e.dataset.swcP] || 0}/${SWING_MAX[e.dataset.swcP]}`; });
 }
-document.addEventListener('change', (ev) => { const f = ev.target.closest?.('.sw-form'); if (f && ev.target.name === 'chk') swingFormSum(f); });
+document.addEventListener('change', (ev) => {
+  const f = ev.target.closest?.('.sw-form'); if (!f) return;
+  if (ev.target.name === 'chk') swingFormSum(f);
+  if (/^f_id_/.test(ev.target.name)) swingFocusMode(f);
+});
 
 // 動画を送る：1画面ずつ順番に進む（動画 → クラブ → 撮影方向 → お悩み → 確認・送信）
 const WIZ_STEPS = ['動画を選ぶ', 'クラブを選ぶ', '撮影方向を選ぶ', 'お悩み・質問', '確認して送る'];
@@ -4450,7 +4463,7 @@ async function viewMemberDetail(id, tab) {
   const ok = (q) => q.then((r) => (r.error ? [] : r.data || []), () => []);
   const subsP = must(sb.from('submissions').select('*').eq('member_id', id).order('created_at', { ascending: false }).limit(20));
   const [m, tasks, lessons, subs, monthSubs, roadmap, rmPractice, rmRefs, rmGoals,
-    mRounds, mMeetings, mNotes, mPractice, karte, mSurvey, mCredits, mExits, mMemos, mCeles, subUrls, chartEntries, admins, chartMore] = await Promise.all([
+    mRounds, mMeetings, mNotes, mPractice, karte, mSurvey, mCredits, mExits, mMemos, mCeles, subUrls, chartEntries, admins, chartMore, mSwing] = await Promise.all([
     must(sb.from('profiles').select('*').eq('id', id).maybeSingle()),
     must(sb.from('tasks').select('*').eq('member_id', id).order('sort_order').order('created_at')),
     must(sb.from('lessons').select('*').eq('member_id', id).order('lesson_date', { ascending: false }).order('created_at', { ascending: false })),
@@ -4482,6 +4495,8 @@ async function viewMemberDetail(id, tab) {
     sb.from('profiles').select('id, name').eq('role', 'admin').then((r) => r.data || [], () => []),
     // カルテの追加項目（20261111000000_chart_drill_details.sql）があるか
     sb.from('chart_entries').select('changes').limit(1).then((r) => !r.error, () => false),
+    // スイング採点の最新（「カスタム中」の表示に使う）
+    loadSwingScores(id, 1),
   ]);
   const mst = scoreStats(mRounds, m || {});
   if (!m) return header('会員詳細', 'admin/members') + '<div class="content"><div class="empty">会員が見つかりません</div></div>';
@@ -4697,7 +4712,7 @@ async function viewMemberDetail(id, tab) {
   return header(m.name || '会員詳細', 'admin/members') + `<div class="content wide md-page">
     ${m.deletion_requested_at ? `<div class="notice warn-box">この会員はアカウントの削除を申し込んでいます。<b>${fmtDate(deleteOn(m))}</b> にすべての記録が削除されます（それまでに会員がログインすると元に戻せます）。</div>`
       : m.cancel_at ? `<div class="notice">Webで解約済みです。<b>${fmtDate(m.cancel_at)}</b> まで利用できます。</div>` : ''}
-    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
+    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点${swingIsCustom(mSwing?.[0]) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
     <div class="md-tabs" role="tablist">${tabs.map(([k, label, , badge, bc]) => `<button type="button" role="tab" data-action="md-tab" data-tab="${k}" class="${k === cur ? 'on' : ''}" aria-selected="${k === cur}">${label}${badge ? `<em class="${bc || ''}">${badge}</em>` : ''}</button>`).join('')}</div>
     ${tabs.map(([k, , html]) => `<section class="md-pane" data-pane="${k}"${k === cur ? '' : ' hidden'}>${html}</section>`).join('')}
   </div>` + adminNav('admin/members');
@@ -6332,7 +6347,11 @@ async function render() {
       if (r[1] === 'drill' && r[2]) return paint(await viewDrillDetail(r[2]));
       if (r[1] === 'roadmap' && r[2]) return paint(await viewRoadmapEdit(r[2]));
       if (r[1] === 'member' && r[2]) return paint(await viewMemberDetail(r[2], r[3]));
-      if (r[1] === 'swing' && r[2]) return paint(await viewSwingAdmin(r[2]));
+      if (r[1] === 'swing' && r[2]) {
+        paint(await viewSwingAdmin(r[2]));
+        const f = document.querySelector('.sw-form'); if (f) swingFocusMode(f);
+        return;
+      }
       if (r[1] === 'lesson' && r[2]) return paint(await viewLessonForm(r));
       if (r[1] === 'inbox') return paint(await viewInbox());
       return go('admin/dashboard');
