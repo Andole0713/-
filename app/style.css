@@ -2790,3 +2790,7 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .swc-item input{width:22px;height:22px;flex:none;margin:0}
 .swc-item em{margin-left:auto;font-style:normal;font-size:13px;color:var(--muted);white-space:nowrap}
 .swc-p .swg-more{padding:6px 12px 10px}
+.sw-legend.top{align-items:center;margin:0 0 10px}
+.sw-legend.top>b{width:100%;font-size:14px;color:var(--on-dark,#f3ead2)}
+.sw-legend.top{justify-content:flex-start!important;background:none!important;border:0!important;box-shadow:none!important;padding:0!important}
+.sw-legend span{color:var(--ink)}

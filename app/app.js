@@ -1985,9 +1985,10 @@ async function viewSwing(id) {
   const gained = swingGained(cur, prev);
   // アプローチ・バンカーのバッジ（一度でもチェックされたら取れたまま）
   const shortGot = new Set(rows.flatMap((r) => (swingIsV2(r) ? (r.scores.checks || []).filter((x) => x.startsWith('A-')) : [])));
-  const legend = [[0, '0〜39 直すところ'], [40, '40〜59'], [60, '60〜74'], [75, '75〜89'], [90, '90〜100']];
+  const legend = [[0, '0〜39% 直すところ'], [40, '40〜59%'], [60, '60〜74%'], [75, '75〜89%'], [90, '90〜100%']];
   setTimeout(() => swingLevelUpCheck(rows), 300);
   return header('スイング採点', 'menu') + `<div class="content sw-page">
+    <div class="sw-legend top" aria-label="色の見方"><b>色の見方</b>${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
     <section class="sw-head">
       <small>${fmtDate(cur.scored_on)}の採点</small>
       <h1>あなたのスイング採点</h1>
@@ -2014,8 +2015,6 @@ async function viewSwing(id) {
     ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
     <h2 class="sw-h sm">スイングレベル</h2>
     <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
-    <h2 class="sw-h sm">色の見方（場面ごとに取れた点数の割合）</h2>
-    <div class="sw-legend">${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
     <p class="muted small">店舗の可視化カルテと同じチェック項目（P1〜P10・合計100点）で採点しています。毎回の添削で、送っていただいた動画で見られる項目をコーチが付け直します。</p>
     ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const s = swingTotal(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(s ?? 0).glow}">${s ?? '—'}</b><small>${lvs.has(r.id) ? esc(SWING_LEVELS[lvs.get(r.id)][0]) : ''}</small></a>`; }).join('')}</div>` : ''}
   </div>` + memberNav('menu');
