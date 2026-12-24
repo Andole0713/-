@@ -2794,3 +2794,23 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .sw-legend.top>b{width:100%;font-size:14px;color:var(--on-dark,#f3ead2)}
 .sw-legend.top{justify-content:flex-start!important;background:none!important;border:0!important;box-shadow:none!important;padding:0!important}
 .sw-legend span{color:var(--ink)}
+/* スイング採点：採点基準は見せず、直すポイントを中心に */
+.sw-fix{margin:12px 0 0;background:#fff;border:2px solid #d9b56a;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.sw-fix h2{margin:0;font-size:17px}
+.sw-fix>p{margin:0;font-size:14px}
+.swx-item{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.swx-item:first-of-type{border-top:0;padding-top:0}
+.swx-head{display:flex;align-items:flex-start;gap:10px;text-align:left;background:none!important;border:0!important;box-shadow:none;padding:0;color:var(--ink);min-height:0}
+.swx-n{flex:none;width:26px;height:26px;border-radius:50%;background:#10261b;color:#ffd36a;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}
+.swx-head span:last-child{display:flex;flex-direction:column;gap:2px}
+.swx-head small{font-size:12.5px;color:var(--muted)}
+.swx-head b{font-size:15px;line-height:1.5}
+.swx-c{margin:0 0 0 36px;font-size:13.5px;line-height:1.7;background:var(--paper);border-radius:10px;padding:8px 10px}
+.swx-item .swd-drill{margin-left:36px}
+.swd-tier{margin-left:auto;font-style:normal;font-size:13px;font-weight:800;padding:3px 12px;border-radius:99px;background:var(--bg);color:var(--fg)}
+.swd-fix{background:var(--paper);border-radius:10px;padding:10px 12px}
+.swd-fix small{font-size:12.5px;color:#8a6d2f;font-weight:700}
+.swd-fix p{margin:4px 0 0;font-size:14px;line-height:1.6}
+.swd-good{margin:0;font-size:14px;font-weight:700;color:#1f6b3d}
+.sw-fix .swx-head{box-shadow:none!important;border-radius:0!important;outline:0}
+.sw-fix .swx-head::before,.sw-fix .swx-head::after{display:none!important}

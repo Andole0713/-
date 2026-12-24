@@ -1995,14 +1995,12 @@ async function viewSwing(id) {
       <div class="sw-total"><span class="sw-lv">${esc(SWING_LEVELS[lv][0])}</span><b>${total ?? '—'}</b><span>点</span>${pt != null && total != null ? `<em class="${total >= pt ? 'up' : 'down'}">${total === pt ? '前回と同じ' : `前回から ${total > pt ? '+' : ''}${total - pt}点`}</em>` : ''}</div>
       ${total != null ? swingLevelBar(total, lv) : ''}
     </section>
-    ${gained.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.text)}<em>＋${c.pts}点</em></span>`).join('')}</section>` : ''}
+    ${swingFixCard(cur, drills)}
+    ${gained.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.text)}</span>`).join('')}</section>` : ''}
     <h2 class="sw-h">スイングを10の場面でチェック <small>P1〜P10 を押すと、その場面が濃く出ます</small></h2>
     <div class="sw-stage" id="sw-stage">${swingGhost(cur, state.swing.sel)}</div>
     <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(cur, state.swing.sel)}</div>
     <div id="sw-detail">${swingDetail()}</div>
-    ${swingIsV2(cur) && swingNext(cur).length ? `<h2 class="sw-h">次に取りたい項目</h2>
-      ${swingNext(cur).map((c) => `<button type="button" class="sw-focus" data-action="swing-pick" data-p="${c.p}"><i style="background:${swingTier(swingPPct(cur, c.p) ?? 0).bg}"></i>
-        <span><b>${esc(c.p)} ${esc(c.text)}</b><small>${esc(SWING_P.find(([x]) => x === c.p)[1])}・${esc(c.part)}</small></span><span class="swf-n"><b>＋${c.pts}点</b></span></button>`).join('')}` : ''}
     <h2 class="sw-h">4つのパターン <small>それぞれの範囲で取れた点数の割合</small></h2>
     ${SWING_PATTERNS.map(([name, a, b]) => {
       const ps = SWING_P.slice(a - 1, b).map(([pid]) => swingPPts(cur, pid)).filter(Boolean);
@@ -2015,32 +2013,38 @@ async function viewSwing(id) {
     ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
     <h2 class="sw-h sm">スイングレベル</h2>
     <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
-    <p class="muted small">店舗の可視化カルテと同じチェック項目（P1〜P10・合計100点）で採点しています。毎回の添削で、送っていただいた動画で見られる項目をコーチが付け直します。</p>
+    <p class="muted small">スイング点は、オルタイムゴルフの店舗と同じ基準で、P1〜P10 の場面ごとにコーチが採点しています（100点満点）。毎回の添削で、送っていただいた動画をもとに付け直します。</p>
     ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const s = swingTotal(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(s ?? 0).glow}">${s ?? '—'}</b><small>${lvs.has(r.id) ? esc(SWING_LEVELS[lvs.get(r.id)][0]) : ''}</small></a>`; }).join('')}</div>` : ''}
   </div>` + memberNav('menu');
+}
+// 今の直すポイント：採点基準（項目の一覧・配点）は見せず、「どこを直して、何を練習するか」だけを出す
+function swingFixCard(cur, drills) {
+  const list = swingNext(cur, 3);
+  if (!list.length) return swingIsV2(cur) ? '<section class="sw-fix"><h2>今の直すポイント</h2><p>今はすべての場面がよくできています。この形をキープしましょう。</p></section>' : '';
+  return `<section class="sw-fix"><h2>今の直すポイント</h2>${list.map((c, k) => {
+    const d = drills.find((x) => x.id === cur.drills?.[c.p]);
+    return `<div class="swx-item"><button type="button" class="swx-head" data-action="swing-pick" data-p="${c.p}"><span class="swx-n">${k + 1}</span><span><small>${esc(c.p)} ${esc(SWING_P.find(([x]) => x === c.p)[1])}・目指す形</small><b>${esc(c.text)}</b></span></button>
+      ${cur.comments?.[c.p] ? `<p class="swx-c"><b>コーチより：</b>${esc(cur.comments[c.p])}</p>` : ''}
+      ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}</div>`;
+  }).join('')}</section>`;
 }
 function swingPButtons(cur, sel) {
   return SWING_P.map(([id, name]) => {
     const s = swingPPct(cur, id); const t = swingTier(s ?? 0); const on = id === sel;
-    return `<button type="button" data-action="swing-pick" data-p="${id}" aria-pressed="${on}" aria-label="${id} ${esc(name)}（${s == null ? '未採点' : `${s}%・${t.name}`}）" class="${on ? 'on' : ''}" style="--bg:${s == null ? '#e6e0d0' : t.bg};--fg:${s == null ? '#55524a' : t.fg}">${id}</button>`;
+    return `<button type="button" data-action="swing-pick" data-p="${id}" aria-pressed="${on}" aria-label="${id} ${esc(name)}（${s == null ? '未採点' : t.name}）" class="${on ? 'on' : ''}" style="--bg:${s == null ? '#e6e0d0' : t.bg};--fg:${s == null ? '#55524a' : t.fg}">${id}</button>`;
   }).join('');
 }
 function swingDetail() {
-  const { cur, prev, drills, sel } = state.swing;
+  const { cur, drills, sel } = state.swing;
   const name = SWING_P.find(([id]) => id === sel)?.[1] || '';
-  const x = swingPPts(cur, sel); const px = swingPPts(prev, sel);
+  const pct = swingPPct(cur, sel); const t = swingTier(pct ?? 0);
   const d = drills.find((y) => y.id === cur.drills?.[sel]);
   const ch = swingChecks(cur);
-  const parts = [...new Set(SWING_CHECK.filter((c) => c.p === sel).map((c) => c.part))];
+  // この場面のまだできていない項目（点数の大きいものから2つ）
+  const fix = swingIsV2(cur) ? SWING_CHECK.filter((c) => c.p === sel && !ch.has(c.id)).sort((a, b) => b.pts - a.pts).slice(0, 2) : [];
   return `<section class="sw-detail">
-    <div class="swd-top"><b>${sel}</b><span>${esc(name)}</span><em><b>${x ? x.got : '—'}</b>/${SWING_MAX[sel]}点${x && px && x.got !== px.got ? `<small class="${x.got > px.got ? 'up' : 'down'}">${x.got > px.got ? '↑' : '↓'}${Math.abs(x.got - px.got)}</small>` : ''}</em></div>
-    ${swingIsV2(cur) ? parts.map((part) => {
-      const items = SWING_CHECK.filter((c) => c.p === sel && c.part === part);
-      const got = items.filter((c) => ch.has(c.id)).reduce((s, c) => s + c.pts, 0); const max = items.reduce((s, c) => s + c.pts, 0);
-      const t = swingTier(Math.round(got / max * 100));
-      return `<div class="swd-row"><div><span>${esc(part)}</span><span><b>${got}</b>/${max}点</span></div><div class="sw-bar"><i style="width:${Math.round(got / max * 100)}%;background:${t.bg}"></i></div>
-        <ul class="swd-checks">${items.map((c) => `<li class="${ch.has(c.id) ? 'ok' : ''}"><i aria-hidden="true">${ch.has(c.id) ? '✓' : ''}</i><span>${esc(c.text)}</span><em>${c.pts}点</em></li>`).join('')}</ul></div>`;
-    }).join('') : '<p class="muted small" style="margin:0">この採点は、前の形（0〜100点）で付けたものです。</p>'}
+    <div class="swd-top"><b>${sel}</b><span>${esc(name)}</span><em class="swd-tier" style="--bg:${pct == null ? '#e6e0d0' : t.bg};--fg:${pct == null ? '#55524a' : t.fg}">${pct == null ? '未採点' : t.name}</em></div>
+    ${swingIsV2(cur) ? (fix.length ? `<div class="swd-fix"><small>この場面の直すポイント（目指す形）</small>${fix.map((c) => `<p>・${esc(c.text)}</p>`).join('')}</div>` : '<p class="swd-good">この場面はよくできています 👍</p>') : ''}
     ${cur.comments?.[sel] ? `<p class="swd-comment"><b>コーチより：</b>${esc(cur.comments[sel])}</p>` : ''}
     ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル（これまでにもらったドリルから）</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}
   </section>`;
