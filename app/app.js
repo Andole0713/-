@@ -1993,7 +1993,7 @@ function swingMapLine(id) {
   const [hx, hy, lx, ly] = SWING_HEADS[id]; const d = Math.hypot(lx - hx, ly - hy) || 1; const k = (d - SWING_MAP_BOX.lr - 4) / d;
   return [hx, hy, Math.round(hx + (lx - hx) * k), Math.round(hy + (ly - hy) * k)];
 }
-function swingMap(s) {
+function swingMap(s, sel = null) {
   const B = SWING_MAP_BOX; const lows = swingMapLows(s);
   return `<div class="sw-map" aria-label="P1〜P10 の色分け"><svg viewBox="${B.x} ${B.y} ${B.w} ${B.h}" aria-hidden="true">
     <defs><linearGradient id="sw-rb" x1="0" y1="0" x2="1" y2="0">${SWING_RAINBOW.map((c, k) => `<stop offset="${k / 4}" stop-color="${c}"/>`).join('')}</linearGradient></defs>
@@ -2002,9 +2002,11 @@ function swingMap(s) {
     ${SWING_P.map(([id]) => {
       const [, , lx, ly] = SWING_HEADS[id]; const [x1, y1, x2, y2] = swingMapLine(id); const pct = s?.p?.[id] ?? null; const t = swingTier(pct ?? 0);
       const col = pct == null ? '#cfc8b6' : t.glow; const fill = pct == null ? '#cfc8b6' : t.name === '虹' ? 'url(#sw-rb)' : t.bg; const fg = pct == null ? '#55524a' : t.fg;
-      return `<g class="${lows.includes(id) ? 'low' : ''}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="4"/><circle cx="${x1}" cy="${y1}" r="9" fill="${col}" stroke="#fff" stroke-width="3"/>
+      return `<g class="sw-lab${lows.includes(id) ? ' low' : ''}${sel === id ? ' sel' : ''}" data-action="swing-pick" data-p="${id}" role="button" aria-label="${id} ${esc(swingPName(id))}（${pct == null ? '未採点' : t.name}）"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="4"/><circle cx="${x1}" cy="${y1}" r="9" fill="${col}" stroke="#fff" stroke-width="3"/>
         ${lows.includes(id) ? `<circle class="ring" cx="${lx}" cy="${ly}" r="${B.lr + 10}" fill="none" stroke="${col}" stroke-width="6"/>` : ''}
-        <circle cx="${lx}" cy="${ly}" r="${B.lr}" fill="${fill}" stroke="#fff" stroke-width="5"/><text x="${lx}" y="${ly + 17}" text-anchor="middle" font-size="${id === 'P10' ? 42 : 50}" font-weight="800" fill="${fg}">${id}</text></g>`;
+        <circle class="sel-ring" cx="${lx}" cy="${ly}" r="${B.lr + 9}" fill="none" stroke="#10261b" stroke-width="7"/>
+        <circle cx="${lx}" cy="${ly}" r="${B.lr}" fill="${fill}" stroke="#fff" stroke-width="5"/><text x="${lx}" y="${ly + 17}" text-anchor="middle" font-size="${id === 'P10' ? 42 : 50}" font-weight="800" fill="${fg}">${id}</text>
+        ${pct == null ? '' : `<text x="${lx}" y="${ly + B.lr + 34}" text-anchor="middle" font-size="28" font-weight="700" fill="${t.glow}">${t.name}</text>`}</g>`;
     }).join('')}</svg></div>`;
 }
 // 一枚の絵を画像として保存（iPhone は共有メニューから「画像を保存」、パソコンはダウンロード）
@@ -2028,6 +2030,7 @@ async function swingMapSave(row) {
     if (pct != null && t.name === '虹') { const gr = g.createLinearGradient(lx - B.lr, 0, lx + B.lr, 0); SWING_RAINBOW.forEach((c, k) => gr.addColorStop(k / 4, c)); g.fillStyle = gr; } else g.fillStyle = pct == null ? '#cfc8b6' : t.bg;
     g.beginPath(); g.arc(lx, ly, B.lr, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
     g.fillStyle = pct == null ? '#55524a' : t.fg; g.font = `800 ${id === 'P10' ? 42 : 50}px sans-serif`; g.textAlign = 'center'; g.fillText(id, lx, ly + 17);
+    if (pct != null) { g.fillStyle = t.glow; g.font = '700 28px sans-serif'; g.fillText(t.name, lx, ly + B.lr + 34); }
   });
   g.restore();
   g.fillStyle = '#10261b'; g.fillRect(0, B.h, B.w, F);
@@ -2097,8 +2100,23 @@ async function viewSwing(id) {
   const shortGot = new Set(rows.flatMap((r) => swingSum(r).short || []));
   const legend = [[0, '0〜39% これから伸ばしたいところ'], [40, '40〜59%'], [60, '60〜74%'], [75, '75〜89%'], [90, '90〜100%']];
   if (i === 0) setTimeout(() => swingLevelUpCheck(rows), 300);
+  // やること：中間目標の項目 → コーチの「これから直していきたいところ」→ あと少し、を1つにまとめる（同じ文は1回だけ）
+  const todo = []; const seen = new Set();
+  const add = (c, tag) => { const k = `${c.p}|${c.easy}`; if (seen.has(k)) { const t0 = todo.find((x) => `${x.p}|${x.easy}` === k); if (t0 && tag && !t0.tags.includes(tag)) t0.tags.push(tag); return; } seen.add(k); todo.push({ ...c, tags: tag ? [tag] : [] }); };
+  (goal?.plan || []).forEach((c) => add(c, c.req ? '必須' : c.near ? 'あと少し' : ''));
+  (s.focus || []).forEach((c) => add(c, 'コーチから'));
+  (s.near || []).forEach((c) => add(c, 'あと少し'));
+  const commented = new Set();
+  const todoHtml = todo.slice(0, 6).map((c, k) => {
+    const d = c.p && drills.find((x) => x.id === cur.drills?.[c.p]);
+    const cm = c.p && cur.comments?.[c.p] && !commented.has(c.p) ? (commented.add(c.p), cur.comments[c.p]) : '';
+    const tags = c.tags.map((t) => `<em class="${t === '必須' ? 'req' : t === 'あと少し' ? 'near' : 'coach'}">${t}</em>`).join('');
+    const head = `<span class="swx-n">${k + 1}</span><span>${c.p ? `<small>${esc(c.p)} ${esc(swingPName(c.p))}${tags}</small>` : (tags ? `<small>${tags}</small>` : '')}<b>${esc(c.easy)}</b></span>`;
+    return `<div class="swx-item">${c.p ? `<button type="button" class="swx-head" data-action="swing-pick" data-p="${c.p}">${head}</button>` : `<div class="swx-head">${head}</div>`}
+      ${cm ? `<p class="swx-c"><b>コーチより：</b>${esc(cm)}</p>` : ''}
+      ${d ? `<a class="swd-drill" href="#/drills"><span><small>おすすめドリル</small><b>${esc(d.code ? `${d.code} ` : '')}${esc(d.title)}</b></span><i aria-hidden="true">›</i></a>` : ''}</div>`;
+  }).join('');
   return header('スイング採点', 'menu') + `<div class="content sw-page">
-    <div class="sw-legend top" aria-label="色の見方"><b>色の見方</b>${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
     <section class="sw-head">
       <small>${fmtDate(cur.scored_on)}の採点・最終目標</small>
       <h1>総合点 <span class="sw-sub">ゴルファー全体の中での今の位置</span></h1>
@@ -2107,31 +2125,37 @@ async function viewSwing(id) {
       <div class="sw-break"><span>スイング <b>${s.total ?? '—'}</b></span><span>飛距離 <b>${s.dist ?? '未入力'}</b></span></div>
       ${s.overall != null ? swingLevelBar(s.overall, lv) : ''}
     </section>
-    ${goal ? `<section class="sw-goal"><small>中間目標</small><h2>${esc(goal.name)} を目指そう</h2>
-      <div class="swg-nums"><span>総合点 あと <b>${goal.need}</b> 点</span></div>
-      ${goal.reqCount ? `<p class="swg-req">${goal.need ? '' : '点数は届いています！ '}${esc(goal.name)} には、次の${goal.reqCount}つが<b>必須</b>です</p>` : ''}
-      <ol class="swg-plan">${goal.plan.map((c) => `<li><button type="button" data-action="swing-pick" data-p="${c.p}"><small>${esc(c.p)} ${esc(swingPName(c.p))}${c.req ? '<em>必須</em>' : ''}${c.near ? '<em class="near">あと少し</em>' : ''}</small><b>${esc(c.easy)}</b></button></li>`).join('')}</ol>
-      <p class="muted small" style="margin:0">これができれば、${esc(goal.name)} に届く目安です。</p></section>` : ''}
-    ${swingFixCard(cur, s, drills)}
-    ${s.near?.length ? `<section class="sw-near"><b>✨ あと少しでできそうなこと</b>${s.near.map((c) => `<span>${esc(c.p)} ${esc(c.easy)}</span>`).join('')}</section>` : ''}
-    ${s.gained?.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${s.gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.easy)}</span>`).join('')}</section>` : ''}
-    <h2 class="sw-h">スイング全体の色分け <small>光っているところから取り組みましょう</small></h2>
-    <div class="sw-stage">${swingMap(s)}</div>
-    <button type="button" class="btn-block btn-sub sw-save" data-action="swing-save">📥 この絵を画像で保存</button>
-    <h2 class="sw-h">スイングを10の場面でチェック <small>P1〜P10 を押すと、その場面が濃く出ます</small></h2>
-    <div class="sw-stage" id="sw-stage">${swingGhost(s, state.swing.sel)}</div>
-    <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(s, state.swing.sel)}</div>
+    <section class="sw-todo">
+      <small>やること</small>
+      ${goal ? `<h2>${esc(goal.name)} を目指そう <span>総合点 あと <b>${goal.need}</b> 点${goal.reqCount ? `・必須 ${goal.reqCount}つ` : ''}</span></h2>` : '<h2>この形をキープしよう</h2>'}
+      ${todo.length ? `<p class="swx-lead">上から順に、ひとつずつ取り組んでいきましょう。</p>${todoHtml}` : '<p class="swx-lead">今はすべての場面がよくできています。</p>'}
+      ${goal ? `<p class="swt-note">「必須」がついた項目と、上のほうの項目ができれば、${esc(goal.name)} に届く目安です。</p>` : ''}
+    </section>
+    <h2 class="sw-h">スイング全体の色分け <small>P〇を押すと、その場面の説明が出ます</small></h2>
+    <div class="sw-stage">${swingMap(s, state.swing.sel)}</div>
+    <div class="sw-legend mini" aria-label="色の見方">${[[0, '赤'], [40, '黄'], [60, '緑'], [75, '青'], [90, '虹']].map(([n, l]) => `<span><i style="background:${swingTier(n).bg}"></i>${l}</span>`).join('')}<button type="button" class="sw-legend-link" data-action="swing-legend">色の見方 ›</button></div>
     <div id="sw-detail">${swingDetail()}</div>
-    <h2 class="sw-h">4つのパターン <small>それぞれの範囲で取れた点数の割合</small></h2>
-    ${(s.patterns || []).map(({ name, pct }) => { const t = swingTier(pct ?? 0); return `<div class="sw-pat"><div><b>${esc(name)}</b><span>${pct ?? '—'}<small>%・${pct == null ? '未採点' : t.name}</small></span></div><div class="sw-bar"><i style="width:${pct ?? 0}%;background:${t.bg}"></i></div></div>`; }).join('')}
+    <details class="sw-scenes"><summary>🎞 10の場面でチェック <small>シルエットで1つずつ見る</small></summary>
+      <div class="sw-stage" id="sw-stage">${swingGhost(s, state.swing.sel)}</div>
+      <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(s, state.swing.sel)}</div>
+    </details>
+    <button type="button" class="btn-block btn-sub sw-save" data-action="swing-save">📥 色分けの絵を画像で保存</button>
+    ${s.gained?.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${s.gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.easy)}</span>`).join('')}</section>` : ''}
+    ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
     <h2 class="sw-h">ショートゲームのバッジ <small>アプローチ・バンカーの動画でコーチが確認します</small></h2>
     <div class="sw-short">${SWING_SHORT.map((b) => `<div class="${shortGot.has(b.id) ? 'got' : ''}"><span>${b.ic}</span><b>${esc(b.title)}</b><small>${shortGot.has(b.id) ? '獲得！' : esc(b.text)}</small></div>`).join('')}</div>
-    ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
-    <h2 class="sw-h sm">スイングレベル</h2>
-    <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
-    <p class="muted small">総合点は、スイング点（80％）と飛距離（20％）で出しています。飛距離は、動画を送るときに入力していただいた推定飛距離と、初回カウンセリングで決めた目標飛距離をもとにしています。中級者1から上は、点数のほかに、そのレベルで必ずできてほしい項目（必須）があります。</p>
-    <p class="muted small">スイング点は、オルタイムゴルフの店舗と同じ基準で、P1〜P10 の場面ごとにコーチが採点しています（100点満点）。毎回の添削で、送っていただいた動画をもとに付け直します。</p>
-    ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const x = swingSum(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(x.overall ?? 0).glow}">${x.overall ?? '—'}</b><small>${esc(SWING_LEVELS[x.level]?.[0] || '')}</small></a>`; }).join('')}</div>` : ''}
+    <details class="sw-more" id="sw-more"><summary>くわしく見る <small>色の見方・レベル・これまでの採点など</small></summary>
+      <h3 class="sw-h sm" id="sw-more-legend">色の見方（場面ごとに取れた点数の割合）</h3>
+      <div class="sw-legend">${legend.map(([n, l]) => { const t = swingTier(n); return `<span><i style="background:${t.bg}"></i>${t.name}　${l}</span>`; }).join('')}</div>
+      <h3 class="sw-h sm">スイングレベル</h3>
+      <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
+      ${rows.length > 1 ? `<h3 class="sw-h sm">これまでの採点</h3><div class="sw-hist">${rows.slice(0, 12).map((r) => { const x = swingSum(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(x.overall ?? 0).glow}">${x.overall ?? '—'}</b><small>${esc(SWING_LEVELS[x.level]?.[0] || '')}</small></a>`; }).join('')}</div>` : ''}
+      <h3 class="sw-h sm">4つのパターン <small>それぞれの範囲で取れた点数の割合</small></h3>
+      ${(s.patterns || []).map(({ name, pct }) => { const t = swingTier(pct ?? 0); return `<div class="sw-pat"><div><b>${esc(name)}</b><span>${pct ?? '—'}<small>%・${pct == null ? '未採点' : t.name}</small></span></div><div class="sw-bar"><i style="width:${pct ?? 0}%;background:${t.bg}"></i></div></div>`; }).join('')}
+      <h3 class="sw-h sm">点数のしくみ</h3>
+      <p class="muted small">総合点は、スイング点（80％）と飛距離（20％）で出しています。飛距離は、動画を送るときに入力していただいた推定飛距離と、初回カウンセリングで決めた目標飛距離をもとにしています。中級者1から上は、点数のほかに、そのレベルで必ずできてほしい項目（必須）があります。</p>
+      <p class="muted small">スイング点は、オルタイムゴルフの店舗と同じ基準で、P1〜P10 の場面ごとにコーチが採点しています（100点満点）。毎回の添削で、送っていただいた動画をもとに付け直します。</p>
+    </details>
   </div>` + memberNav('menu');
 }
 // 「これから直していきたいところ」：採点基準（項目の一覧・配点）は見せず、「どこを直して、何を練習するか」だけを出す
@@ -7451,8 +7475,11 @@ const actions = {
     document.getElementById('sw-stage').innerHTML = swingGhost(sm, sel);
     document.getElementById('sw-ps').innerHTML = swingPButtons(sm, sel);
     document.getElementById('sw-detail').innerHTML = swingDetail();
-    if (el.classList.contains('sw-focus')) document.getElementById('sw-stage')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    document.querySelectorAll('.sw-map .sw-lab').forEach((g) => g.classList.toggle('sel', g.dataset.p === sel));
+    // 「やること」から押したときは、色分けの絵まで動かして、その場面を見せる
+    if (!el.closest('.sw-map, .sw-scenes')) document.querySelector('.sw-map')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   },
+  'swing-legend': () => { const d = document.getElementById('sw-more'); if (d) { d.open = true; document.getElementById('sw-more-legend')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } },
   'swing-save': async () => { if (state.swing?.cur) await swingMapSave(state.swing.cur); },
   'swing-del': async (el) => {
     if (!await confirmDialog({ title: 'この採点を削除しますか？', body: '会員の画面からも消えます。', ok: '削除する' })) return;
