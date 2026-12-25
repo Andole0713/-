@@ -1943,10 +1943,16 @@ function swingOverall(row) {
   return dp == null ? sw : Math.round(sw * (1 - SWING_DIST_W) + dp * SWING_DIST_W);
 }
 // 点数と必須項目から見た「届いているレベル」
-//   必須項目が足りないときは、点数で届いたレベルから1段だけ下げる（1つできないだけで大きく下がらないように）
+//   ・数えるのは、中級者1〜上級者1で決めた必須項目（上級者2・3・プロの「全項目」の必須は数に入れない）
+//   ・足りない必須がなし、または1つだけ → 点数で届いたレベルから1段だけ下げる（足りないものがなければ下げない）
+//   ・足りない必須が2つ以上 → いちばん下のレベルの項目が足りないところまで下げる（そのレベルの1つ下）
 function swingEligible(row) {
   const lv = swingLevelOf(swingOverall(row) ?? 0);
-  return lv > 0 && swingReqMissing(row, lv).length ? lv - 1 : lv;
+  const miss = lv > 0 ? swingReqMissing(row, lv) : [];
+  if (!miss.length) return lv;
+  const named = miss.filter((c) => swingReqLevel(c.id) <= SWING_EXEMPT_UPTO);
+  if (named.length < 2) return lv - 1;
+  return Math.max(0, Math.min(lv - 1, Math.min(...named.map((c) => swingReqLevel(c.id))) - 1));
 }
 // これまでの採点を古い順にたどって、今のレベルを決める（上がるときはすぐ、下がるときはゆっくり・1回に1段まで）
 function swingLevels(rowsNewFirst) {
