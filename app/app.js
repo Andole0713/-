@@ -2138,6 +2138,7 @@ async function viewSwing(id) {
     <details class="sw-scenes"><summary>🎞 10の場面でチェック <small>シルエットで1つずつ見る</small></summary>
       <div class="sw-stage" id="sw-stage">${swingGhost(s, state.swing.sel)}</div>
       <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(s, state.swing.sel)}</div>
+      <div id="sw-detail2">${swingDetail()}</div>
     </details>
     <button type="button" class="btn-block btn-sub sw-save" data-action="swing-save">📥 色分けの絵を画像で保存</button>
     ${s.gained?.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${s.gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.easy)}</span>`).join('')}</section>` : ''}
@@ -7475,6 +7476,7 @@ const actions = {
     document.getElementById('sw-stage').innerHTML = swingGhost(sm, sel);
     document.getElementById('sw-ps').innerHTML = swingPButtons(sm, sel);
     document.getElementById('sw-detail').innerHTML = swingDetail();
+    const d2 = document.getElementById('sw-detail2'); if (d2) d2.innerHTML = swingDetail(); // 「10の場面でチェック」の中にも同じ詳細を出す
     document.querySelectorAll('.sw-map .sw-lab').forEach((g) => g.classList.toggle('sel', g.dataset.p === sel));
     // 「やること」から押したときは、色分けの絵まで動かして、その場面を見せる
     if (!el.closest('.sw-map, .sw-scenes')) document.querySelector('.sw-map')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
