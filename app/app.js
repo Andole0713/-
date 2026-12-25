@@ -1986,7 +1986,7 @@ function swingGhost(s, sel, cls = '') {
 //   [クラブヘッドの位置 x, y, ラベルの位置 x, y]（シルエットの絵 1007×850 の座標。ラベルは中心(503,440)・半径545の円の上に36°ずつ）
 const SWING_HEADS = { P1: [467, 830, 446, 982], P2: [25, 515, 138, 845], P3: [240, 92, 230, -32], P4: [602, 62, 868, 35], P5: [252, 118, 5, 218],
   P6: [45, 472, -30, 553], P7: [515, 830, 776, 912], P8: [985, 415, 1001, 662], P9: [738, 68, 1036, 327], P10: [575, 145, 560, -102] };
-const SWING_MAP_BOX = { x: -125, y: -185, w: 1257, h: 1250, cx: 503, cy: 440, r: 545, lr: 58 };
+const SWING_MAP_BOX = { x: -125, y: -185, w: 1257, h: 1290, cx: 503, cy: 440, r: 545, lr: 58 };
 const SWING_RAINBOW = ['#e8505b', '#f5a623', '#3fb56a', '#3b82f6', '#8b5cf6'];
 const swingMapLows = (s) => SWING_P.map(([id]) => id).filter((id) => s?.p?.[id] != null).sort((a, b) => s.p[a] - s.p[b]).slice(0, 2);
 function swingMapLine(id) {
