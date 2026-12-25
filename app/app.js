@@ -1899,7 +1899,7 @@ function swingTotal(row) {
   return a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length) : null;
 }
 const swingLevelOf = (n) => { let i = 0; SWING_LEVELS.forEach(([, min], k) => { if (n >= min) i = k; }); return i; };
-// 平均スコアの目安（レベルごと・仮）
+// 平均スコアの目安（レベルごと・仮）。根拠のあるデータがたまるまでは会員の画面に出さない
 const SWING_SCORE_EST = ['120以上', '115前後', '108前後', '100前後', '95前後', '90前後', '85前後', '80前後', '75前後', '72以下'];
 // レベルごとの必須項目（案。そのレベルより上でも必要）。点数が届いていても、必須項目ができていないとそのレベルにはならない
 const SWING_REQUIRED = (() => {
@@ -2119,11 +2119,11 @@ async function viewSwing(id) {
       <small>${fmtDate(cur.scored_on)}の採点・最終目標</small>
       <h1>総合点 <span class="sw-sub">ゴルファー全体の中での今の位置</span></h1>
       <div class="sw-total"><span class="sw-lv">${esc(SWING_LEVELS[lv][0])}</span><b>${total ?? '—'}</b><span>点</span>${pt != null && total != null ? `<em class="${total >= pt ? 'up' : 'down'}">${total === pt ? '前回と同じ' : `前回から ${total > pt ? '+' : ''}${total - pt}点`}</em>` : ''}</div>
-      <div class="sw-break"><span>スイング <b>${sw ?? '—'}</b></span><span>飛距離 <b>${dp ?? '未入力'}</b></span><span>平均スコアの目安 <b>${SWING_SCORE_EST[lv]}</b></span></div>
+      <div class="sw-break"><span>スイング <b>${sw ?? '—'}</b></span><span>飛距離 <b>${dp ?? '未入力'}</b></span></div>
       ${total != null ? swingLevelBar(total, lv) : ''}
     </section>
     ${goal ? `<section class="sw-goal"><small>中間目標</small><h2>${esc(goal.name)} を目指そう</h2>
-      <div class="swg-nums"><span>総合点 あと <b>${goal.need}</b> 点</span><span>スコアの目安 <b>${esc(goal.est)}</b></span></div>
+      <div class="swg-nums"><span>総合点 あと <b>${goal.need}</b> 点</span></div>
       ${goal.req.length ? `<p class="swg-req">${goal.need ? '' : '点数は届いています！ '}${esc(goal.name)} には、次の${goal.req.length}つが<b>必須</b>です</p>` : ''}
       <ol class="swg-plan">${goal.plan.map((c) => `<li><button type="button" data-action="swing-pick" data-p="${c.p}"><small>${esc(c.p)} ${esc(SWING_P.find(([x]) => x === c.p)[1])}${goal.req.includes(c) ? '<em>必須</em>' : ''}${(cur.scores.near || []).includes(c.id) ? '<em class="near">あと少し</em>' : ''}</small><b>${esc(c.easy)}</b></button></li>`).join('')}</ol>
       <p class="muted small" style="margin:0">これができれば、${esc(goal.name)} に届く目安です。</p></section>` : ''}
@@ -2148,7 +2148,7 @@ async function viewSwing(id) {
     <div class="sw-short">${SWING_SHORT.map((b) => `<div class="${shortGot.has(b.id) ? 'got' : ''}"><span>${b.ic}</span><b>${esc(b.title)}</b><small>${shortGot.has(b.id) ? '獲得！' : esc(b.text)}</small></div>`).join('')}</div>
     ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
     <h2 class="sw-h sm">スイングレベル</h2>
-    <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜・${SWING_SCORE_EST[k]}</small></span>`).join('')}</div>
+    <div class="sw-levels">${SWING_LEVELS.map(([name, min], k) => `<span class="${k === lv ? 'on' : ''}">${esc(name)}<small>${min}〜</small></span>`).join('')}</div>
     <p class="muted small">総合点は、スイング点（80％）と飛距離（20％）で出しています。飛距離は、動画を送るときに入力していただいた推定飛距離と、初回カウンセリングで決めた目標飛距離をもとにしています。中級者1から上は、点数のほかに、そのレベルで必ずできてほしい項目（必須）があります。</p>
     <p class="muted small">スイング点は、オルタイムゴルフの店舗と同じ基準で、P1〜P10 の場面ごとにコーチが採点しています（100点満点）。毎回の添削で、送っていただいた動画をもとに付け直します。</p>
     ${rows.length > 1 ? `<h2 class="sw-h sm">これまでの採点</h2><div class="sw-hist">${rows.slice(0, 12).map((r) => { const s = swingOverall(r); return `<a href="#/swing/${r.id}" class="${r.id === cur.id ? 'on' : ''}"><span>${fmtMD(r.scored_on)}</span><b style="color:${swingTier(s ?? 0).glow}">${s ?? '—'}</b><small>${lvs.has(r.id) ? esc(SWING_LEVELS[lvs.get(r.id)][0]) : ''}</small></a>`; }).join('')}</div>` : ''}
