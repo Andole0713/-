@@ -1973,47 +1973,58 @@ function swingGhost(row, sel, cls = '') {
   const t = swingTier(swingPPct(row, sel) ?? 0);
   return `<div class="sw-ghost ${cls}" aria-hidden="true">${SWING_P.map((_, i) => i === pi ? '' : `<img src="${swingImg(i)}" alt="">`).join('')}${pi >= 0 ? `<img class="on" src="${swingImg(pi)}" alt="" style="--glow:${t.glow}">` : ''}</div>`;
 }
-// 一枚の絵：P1〜P10 を薄く重ね、各ポジションのクラブヘッド付近に P〇 のラベルを点数の色で出す
-//   [クラブヘッドの位置 x, y, ラベルの位置 x, y]（絵の大きさ 1007×850 での位置。重なるところはラベルをずらして線でつなぐ）
-const SWING_HEADS = { P1: [467, 830, 425, 790], P2: [25, 515, 62, 572], P3: [240, 92, 188, 62], P4: [602, 62, 662, 52], P5: [252, 118, 312, 132],
-  P6: [45, 472, 72, 418], P7: [515, 830, 560, 790], P8: [985, 415, 950, 360], P9: [738, 68, 792, 62], P10: [575, 145, 645, 160] };
+// 一枚の絵：P1〜P10 を薄く重ね、まわりに P1〜P10 のラベルを円形に並べる。各クラブヘッドから線でラベルにつなぐ
+//   [クラブヘッドの位置 x, y, ラベルの位置 x, y]（シルエットの絵 1007×850 の座標。ラベルは中心(503,440)・半径545の円の上に36°ずつ）
+const SWING_HEADS = { P1: [467, 830, 446, 982], P2: [25, 515, 138, 845], P3: [240, 92, 230, -32], P4: [602, 62, 868, 35], P5: [252, 118, 5, 218],
+  P6: [45, 472, -30, 553], P7: [515, 830, 776, 912], P8: [985, 415, 1001, 662], P9: [738, 68, 1036, 327], P10: [575, 145, 560, -102] };
+const SWING_MAP_BOX = { x: -125, y: -185, w: 1257, h: 1250, cx: 503, cy: 440, r: 545, lr: 58 };
 const SWING_RAINBOW = ['#e8505b', '#f5a623', '#3fb56a', '#3b82f6', '#8b5cf6'];
 function swingMapLows(row) { return SWING_P.map(([id]) => id).filter((id) => swingPPct(row, id) != null).sort((a, b) => swingPPct(row, a) - swingPPct(row, b)).slice(0, 2); }
+// 線はクラブヘッドから、ラベルの円のふちまで
+function swingMapLine(id) {
+  const [hx, hy, lx, ly] = SWING_HEADS[id]; const d = Math.hypot(lx - hx, ly - hy) || 1; const k = (d - SWING_MAP_BOX.lr - 4) / d;
+  return [hx, hy, Math.round(hx + (lx - hx) * k), Math.round(hy + (ly - hy) * k)];
+}
 function swingMap(row) {
-  const lows = swingMapLows(row);
-  return `<div class="sw-map" aria-label="P1〜P10 の色分け">${SWING_P.map((_, i) => `<img src="${swingImg(i)}" alt="">`).join('')}
-    <svg viewBox="0 0 1007 850" aria-hidden="true"><defs><linearGradient id="sw-rb" x1="0" y1="0" x2="1" y2="0">${SWING_RAINBOW.map((c, k) => `<stop offset="${k / 4}" stop-color="${c}"/>`).join('')}</linearGradient></defs>
+  const B = SWING_MAP_BOX; const lows = swingMapLows(row);
+  return `<div class="sw-map" aria-label="P1〜P10 の色分け"><svg viewBox="${B.x} ${B.y} ${B.w} ${B.h}" aria-hidden="true">
+    <defs><linearGradient id="sw-rb" x1="0" y1="0" x2="1" y2="0">${SWING_RAINBOW.map((c, k) => `<stop offset="${k / 4}" stop-color="${c}"/>`).join('')}</linearGradient></defs>
+    <circle cx="${B.cx}" cy="${B.cy}" r="${B.r}" fill="none" stroke="#e6dfcf" stroke-width="3" stroke-dasharray="10 10"/>
+    ${SWING_P.map((_, i) => `<image href="${swingImg(i)}" x="0" y="0" width="1007" height="850" opacity="0.22"/>`).join('')}
     ${SWING_P.map(([id]) => {
-      const [hx, hy, lx, ly] = SWING_HEADS[id]; const pct = swingPPct(row, id); const t = swingTier(pct ?? 0);
-      const fill = pct == null ? '#cfc8b6' : t.name === '虹' ? 'url(#sw-rb)' : t.bg; const fg = pct == null ? '#55524a' : t.fg;
-      return `<g class="${lows.includes(id) ? 'low' : ''}"><line x1="${hx}" y1="${hy}" x2="${lx}" y2="${ly}" stroke="${pct == null ? '#cfc8b6' : t.glow}" stroke-width="4"/><circle cx="${hx}" cy="${hy}" r="7" fill="${pct == null ? '#cfc8b6' : t.glow}"/>
-        ${lows.includes(id) ? `<circle class="ring" cx="${lx}" cy="${ly}" r="52" fill="none" stroke="${t.glow}" stroke-width="6"/>` : ''}
-        <circle cx="${lx}" cy="${ly}" r="42" fill="${fill}" stroke="#fff" stroke-width="5"/><text x="${lx}" y="${ly + 13}" text-anchor="middle" font-size="${id === 'P10' ? 32 : 38}" font-weight="800" fill="${fg}">${id}</text></g>`;
+      const [, , lx, ly] = SWING_HEADS[id]; const [x1, y1, x2, y2] = swingMapLine(id); const pct = swingPPct(row, id); const t = swingTier(pct ?? 0);
+      const col = pct == null ? '#cfc8b6' : t.glow; const fill = pct == null ? '#cfc8b6' : t.name === '虹' ? 'url(#sw-rb)' : t.bg; const fg = pct == null ? '#55524a' : t.fg;
+      return `<g class="${lows.includes(id) ? 'low' : ''}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="4"/><circle cx="${x1}" cy="${y1}" r="9" fill="${col}" stroke="#fff" stroke-width="3"/>
+        ${lows.includes(id) ? `<circle class="ring" cx="${lx}" cy="${ly}" r="${B.lr + 10}" fill="none" stroke="${col}" stroke-width="6"/>` : ''}
+        <circle cx="${lx}" cy="${ly}" r="${B.lr}" fill="${fill}" stroke="#fff" stroke-width="5"/><text x="${lx}" y="${ly + 17}" text-anchor="middle" font-size="${id === 'P10' ? 42 : 50}" font-weight="800" fill="${fg}">${id}</text></g>`;
     }).join('')}</svg></div>`;
 }
 // 一枚の絵を画像として保存（iPhone は共有メニューから「画像を保存」、パソコンはダウンロード）
 async function swingMapSave(row, overall, lvName) {
-  const W = 1007, H = 850, F = 150;
-  const cv = Object.assign(document.createElement('canvas'), { width: W, height: H + F });
+  const B = SWING_MAP_BOX; const F = 150;
+  const cv = Object.assign(document.createElement('canvas'), { width: B.w, height: B.h + F });
   const g = cv.getContext('2d');
-  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H + F);
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, B.w, B.h + F);
   const imgs = await Promise.all(SWING_P.map((_, i) => new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ng; im.src = swingImg(i); })));
-  g.globalAlpha = 0.22; imgs.forEach((im) => g.drawImage(im, 0, 0, W, H)); g.globalAlpha = 1;
+  g.save(); g.translate(-B.x, -B.y);
+  g.strokeStyle = '#e6dfcf'; g.lineWidth = 3; g.setLineDash([10, 10]); g.beginPath(); g.arc(B.cx, B.cy, B.r, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+  g.globalAlpha = 0.22; imgs.forEach((im) => g.drawImage(im, 0, 0, 1007, 850)); g.globalAlpha = 1;
   const lows = swingMapLows(row);
   SWING_P.forEach(([id]) => {
-    const [hx, hy, lx, ly] = SWING_HEADS[id]; const pct = swingPPct(row, id); const t = swingTier(pct ?? 0);
+    const [, , lx, ly] = SWING_HEADS[id]; const [x1, y1, x2, y2] = swingMapLine(id); const pct = swingPPct(row, id); const t = swingTier(pct ?? 0);
     const col = pct == null ? '#cfc8b6' : t.glow;
-    g.strokeStyle = col; g.lineWidth = 4; g.beginPath(); g.moveTo(hx, hy); g.lineTo(lx, ly); g.stroke();
-    g.fillStyle = col; g.beginPath(); g.arc(hx, hy, 7, 0, Math.PI * 2); g.fill();
-    if (lows.includes(id)) { g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.arc(lx, ly, 52, 0, Math.PI * 2); g.stroke(); }
-    if (pct != null && t.name === '虹') { const gr = g.createLinearGradient(lx - 42, 0, lx + 42, 0); SWING_RAINBOW.forEach((c, k) => gr.addColorStop(k / 4, c)); g.fillStyle = gr; } else g.fillStyle = pct == null ? '#cfc8b6' : t.bg;
-    g.beginPath(); g.arc(lx, ly, 42, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
-    g.fillStyle = pct == null ? '#55524a' : t.fg; g.font = `800 ${id === 'P10' ? 32 : 38}px sans-serif`; g.textAlign = 'center'; g.fillText(id, lx, ly + 13);
+    g.strokeStyle = col; g.lineWidth = 4; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    g.fillStyle = col; g.beginPath(); g.arc(x1, y1, 9, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke();
+    if (lows.includes(id)) { g.strokeStyle = col; g.lineWidth = 6; g.beginPath(); g.arc(lx, ly, B.lr + 10, 0, Math.PI * 2); g.stroke(); }
+    if (pct != null && t.name === '虹') { const gr = g.createLinearGradient(lx - B.lr, 0, lx + B.lr, 0); SWING_RAINBOW.forEach((c, k) => gr.addColorStop(k / 4, c)); g.fillStyle = gr; } else g.fillStyle = pct == null ? '#cfc8b6' : t.bg;
+    g.beginPath(); g.arc(lx, ly, B.lr, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
+    g.fillStyle = pct == null ? '#55524a' : t.fg; g.font = `800 ${id === 'P10' ? 42 : 50}px sans-serif`; g.textAlign = 'center'; g.fillText(id, lx, ly + 17);
   });
-  g.fillStyle = '#10261b'; g.fillRect(0, H, W, F);
-  g.fillStyle = '#f3ead2'; g.textAlign = 'left'; g.font = '700 36px sans-serif';
-  g.fillText(`${fmtDate(row.scored_on)}　総合点 ${overall ?? '—'}点　${lvName}`, 36, H + 62);
-  g.fillStyle = '#d9b56a'; g.font = '500 26px sans-serif'; g.fillText('All Time Golf　スイング採点（P1〜P10）', 36, H + 112);
+  g.restore();
+  g.fillStyle = '#10261b'; g.fillRect(0, B.h, B.w, F);
+  g.fillStyle = '#f3ead2'; g.textAlign = 'left'; g.font = '700 38px sans-serif';
+  g.fillText(`${fmtDate(row.scored_on)}　総合点 ${overall ?? '—'}点　${lvName}`, 40, B.h + 64);
+  g.fillStyle = '#d9b56a'; g.font = '500 28px sans-serif'; g.fillText('All Time Golf　スイング採点（P1〜P10）', 40, B.h + 114);
   const blob = await new Promise((ok) => cv.toBlob(ok, 'image/png'));
   const file = new File([blob], `swing-${row.scored_on}.png`, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: 'スイング採点' }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
