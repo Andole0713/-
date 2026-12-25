@@ -11,6 +11,7 @@ const JST = 9 * 60 * 60 * 1000;
 type Member = { name: string; email: string | null; email_notify: boolean };
 type Row = {
   id: string;
+  member_id: string;
   scheduled_at: string;
   duration_min: number | null;
   join_url: string | null;
@@ -32,7 +33,7 @@ Deno.serve(async (req) => {
   // 会員の「次回のミーティング」（profiles.next_meeting_at）は古いままのことがあるので、ミーティングの予定を直接見る
   const { data, error } = await client
     .from("meetings")
-    .select("id, scheduled_at, duration_min, join_url, join_info, pre_at, profiles!member_id(name, email, email_notify)")
+    .select("id, member_id, scheduled_at, duration_min, join_url, join_info, pre_at, profiles!member_id(name, email, email_notify)")
     .eq("status", "scheduled")
     .is("reminded_at", null)
     .gte("scheduled_at", start.toISOString())
@@ -52,6 +53,9 @@ Deno.serve(async (req) => {
     if (!p?.email || !p.email_notify) { skipped++; continue; }
     const info = (m.join_info || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const preOpen = !m.pre_at;
+    // 初回の決まり（原則、動画が先）：まだ動画が1本もない会員には、前日までに1本送ってもらうようお願いする
+    const { count: subN } = await client.from("submissions").select("id", { count: "exact", head: true }).eq("member_id", m.member_id);
+    const noVideo = subN === 0;
     try {
       await sendMail({
         to: p.email,
@@ -66,6 +70,7 @@ Deno.serve(async (req) => {
           ...(preOpen
             ? ["ミーティングの前に、事前アンケート（3分ほど）へのご回答をお願いします。下のボタンから答えられます。"]
             : ["事前アンケートへのご回答、ありがとうございました。"]),
+          ...(noVideo ? ["まだスイング動画が届いていません。ミーティングの前に1本お送りいただくと、スイングを見たうえでお話しできます（間に合わなくても大丈夫です。ミーティングで撮り方をお伝えします）。"] : []),
           "日時の変更は、hacomono またはLINEでご連絡ください。",
         ],
         button: preOpen ? "事前アンケートに答える" : "会員ページを開く",
