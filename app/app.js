@@ -7471,6 +7471,11 @@ const actions = {
   // スイング採点：P1〜P10 を選ぶ（読み直さずに、その場で表示を入れ替える）
   'swing-pick': (el) => {
     if (!state.swing) return;
+    // どこで押したかは、描き直す前に確かめる（描き直すと、押したボタンが画面から外れて分からなくなる）
+    const fromTodo = !el.closest('.sw-map, .sw-scenes');
+    // 「10の場面でチェック」で押したときは、上の説明の長さが変わっても、ボタンが画面の同じ位置にとどまるようにする
+    const anchor = el.closest('.sw-scenes') ? document.getElementById('sw-ps') : null;
+    const top0 = anchor?.getBoundingClientRect().top;
     state.swing.sel = el.dataset.p;
     const { s: sm, sel } = state.swing;
     document.getElementById('sw-stage').innerHTML = swingGhost(sm, sel);
@@ -7479,7 +7484,8 @@ const actions = {
     const d2 = document.getElementById('sw-detail2'); if (d2) d2.innerHTML = swingDetail(); // 「10の場面でチェック」の中にも同じ詳細を出す
     document.querySelectorAll('.sw-map .sw-lab').forEach((g) => g.classList.toggle('sel', g.dataset.p === sel));
     // 「やること」から押したときは、色分けの絵まで動かして、その場面を見せる
-    if (!el.closest('.sw-map, .sw-scenes')) document.querySelector('.sw-map')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (anchor) { const d = anchor.getBoundingClientRect().top - top0; if (d) window.scrollBy(0, d); }
+    if (fromTodo) document.querySelector('.sw-map')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   },
   'swing-legend': () => { const d = document.getElementById('sw-more'); if (d) { d.open = true; document.getElementById('sw-more-legend')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } },
   'swing-save': async () => { if (state.swing?.cur) await swingMapSave(state.swing.cur); },
