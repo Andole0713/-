@@ -1285,6 +1285,8 @@ function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, n
   // 初回カウンセリングがまだ：まず1本目の動画を送ってもらい、その動画をもとにカウンセリングする
   if (!firstMeetDone && !subCount) return card('📹', 'まずは1本目の動画を送りましょう', '送っていただいた動画をもとに、初回カウンセリングで目標とロードマップを決めます', '#/submit', '撮影・提出へ', 'video');
   if (!firstMeetDone) return card('🗓', '初回カウンセリングを予約しましょう', '送っていただいた動画をもとに、Zoomで担当のコーチと目標とロードマップを決めます', MEETING_URL, '予約する', 'meeting', true).replace('<a class="next-action', '<a data-first-book class="next-action');
+  // 初回の決まり（原則、動画が先）：予約はあるのに動画がまだ1本もない → 初回までに1本送ってもらう（間に合わなくても初回は行う）
+  if (nextMeet && !subCount) return card('📹', `初回までに動画を1本送りましょう`, `${esc(fmtShort(nextMeet.scheduled_at))} の初回カウンセリングの前に送っていただくと、スイングを見たうえでお話しできます。間に合わなくても大丈夫です（初回で撮り方をお伝えします）`, '#/submit', '撮影・提出へ', 'video');
   if (latest && !latest.read_at) return card('✉', '新しいレッスンが届いています', `「${esc(latest.title)}」`, `#/lesson/${latest.id}`, '見る', 'lesson');
   if (rmNow && !rmNow.seen_at) return card('🎯', '今月のドリルが公開されました', esc(rmNow.theme || rmNow.drills?.title || ''), '#/drills', '見る', 'drill');
   if (meetSoon) return preTodo
@@ -1984,8 +1986,8 @@ function swingGhost(s, sel, cls = '') {
 }
 // 一枚の絵：P1〜P10 を薄く重ね、まわりに P1〜P10 のラベルを円形に並べる。各クラブヘッドから線でラベルにつなぐ
 //   [クラブヘッドの位置 x, y, ラベルの位置 x, y]（シルエットの絵 1007×850 の座標。ラベルは中心(503,440)・半径545の円の上に36°ずつ）
-const SWING_HEADS = { P1: [467, 830, 446, 982], P2: [25, 515, 138, 845], P3: [240, 92, 230, -32], P4: [602, 62, 868, 35], P5: [252, 118, 5, 218],
-  P6: [45, 472, -30, 553], P7: [515, 830, 776, 912], P8: [985, 415, 1001, 662], P9: [738, 68, 1036, 327], P10: [575, 145, 560, -102] };
+const SWING_HEADS = { P1: [467, 830, 446, 982], P2: [25, 515, 138, 845], P3: [240, 92, 230, -32], P4: [602, 62, 560, -102], P5: [252, 118, 5, 218],
+  P6: [45, 472, -30, 553], P7: [515, 830, 776, 912], P8: [985, 415, 1001, 662], P9: [738, 68, 1036, 327], P10: [575, 145, 868, 35] };
 const SWING_MAP_BOX = { x: -125, y: -185, w: 1257, h: 1290, cx: 503, cy: 440, r: 545, lr: 58 };
 const SWING_RAINBOW = ['#e8505b', '#f5a623', '#3fb56a', '#3b82f6', '#8b5cf6'];
 const swingMapLows = (s) => SWING_P.map(([id]) => id).filter((id) => s?.p?.[id] != null).sort((a, b) => s.p[a] - s.p[b]).slice(0, 2);
@@ -5185,11 +5187,12 @@ async function viewMeetingPrep(id) {
   const prev = prevList[0];
   const since = prev ? prev.scheduled_at : isoDaysFrom(-30);
   const sinceYmd = new Date(since).toLocaleDateString('sv-SE');
-  const [subs, lessons, practice, refs] = await Promise.all([
+  const [subs, lessons, practice, refs, subTotal] = await Promise.all([
     must(sb.from('submissions').select('created_at, club, angle, status').eq('member_id', mid).gte('created_at', since).order('created_at')),
     must(sb.from('lessons').select('id, title, created_at, read_at').eq('member_id', mid).gte('created_at', since).order('created_at')),
     must(sb.from('roadmap_practice').select('practiced_on').eq('member_id', mid).gte('practiced_on', sinceYmd)),
     must(sb.from('roadmap_reflections').select('body, updated_at').eq('member_id', mid).gte('updated_at', since).order('updated_at', { ascending: false })),
+    sb.from('submissions').select('id', { count: 'exact', head: true }).eq('member_id', mid).then((r) => (r.error ? 1 : r.count || 0), () => 1),
   ]);
   const days = Math.max(1, daysAgo(since));
   const practiceDays = new Set(practice.map((x) => x.practiced_on)).size;
@@ -5208,6 +5211,8 @@ async function viewMeetingPrep(id) {
 
   // 話すことのヒント（データから自動で作る）
   const hints = [];
+  // 初回の決まり（原則、動画が先）：動画がないまま初回になったら、進め方を切り替える
+  if (!subTotal) hints.push(['warn', 'まだ動画が1本も届いていません。この回は「目標の確認と撮影のサポート」として進める：①悩みと目標を聞く ②撮り方（後方・正面、スマホの置き方）を画面で一緒に確認する ③「いつ・どこで」1本目を撮るかを決めて約束する']);
   chOpen.forEach((e) => hints.push(['warn', `カルテの次回対応（${fmtMD(e.entry_date)}・${chartKind(e.kind)}）：${e.next_action}`]));
   if (karte?.focus) hints.push(['', `いま取り組んでいる課題：${karte.focus}`]);
   if (karte?.policy) hints.push(['', `指導方針・申し送り：${karte.policy}`]);
@@ -5216,7 +5221,7 @@ async function viewMeetingPrep(id) {
   if (unread.length) hints.push(['warn', `まだ見ていないレッスンが${unread.length}件：${unread.map((l) => `「${l.title}」`).join('')}`]);
   if (!practiceDays) hints.push(['warn', 'この期間、練習の記録がありません。練習できているか聞いてみる']);
   else if (practiceDays / days * 7 < 1) hints.push(['', `練習の記録は${days}日間で${practiceDays}日。続けやすい練習方法を一緒に考える`]);
-  if (!subs.length) hints.push(['', 'この期間、動画の提出がありません。次の提出を促す']);
+  if (subTotal && !subs.length) hints.push(['', 'この期間、動画の提出がありません。次の提出を促す']);
   if (tasks.length) hints.push([tDone < tasks.length ? '' : 'good', `今月の課題：${tasks.length}件中 ${tDone}件 完了`]);
   if (nextItem) hints.push([nextItem.drills ? '' : 'warn', nextItem.drills ? `次のドリル（${fmtMD(nextItem.publish_on)} 公開）「${nextItem.drills.title}」を予告する` : `次のドリル（${fmtMD(nextItem.publish_on)} 公開予定）がまだ未定です`]);
   if (karte?.goals || m?.goal) hints.push(['', `目標「${karte?.goals || m.goal}」に対する進み具合を確認する`]);
@@ -7179,6 +7184,9 @@ const actions = {
     if (creditsReady) row.pay_type = v.pay_type;
     if (staffOn) row.staff_id = v.staff_id || null;
     if (linkOn) Object.assign(row, meetLinkRow(v));
+    // 初回の決まり（原則、動画が先）：まだ動画が1本もない会員なら知らせる（登録はできる）
+    const subN = await sb.from('submissions').select('id', { count: 'exact', head: true }).eq('member_id', v.member_id).then((r) => (r.error ? 1 : r.count || 0), () => 1);
+    if (!subN && !(await confirmDialog({ title: 'まだ動画が1本も届いていません', body: `<p>初回は、原則として動画を送ってから行います。</p><p>このまま登録すると、会員のホームに「初回までに動画を1本送りましょう」と出ます。前日までに届かなければ、初回は<b>「目標の確認と撮影のサポート」</b>として行ってください。</p>`, ok: '登録する' }))) return;
     await must(sb.from('meetings').insert(row));
     toast(`${fmtShort(at.toISOString())} のミーティングを登録しました`); render();
   },
