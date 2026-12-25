@@ -1943,10 +1943,10 @@ function swingOverall(row) {
   return dp == null ? sw : Math.round(sw * (1 - SWING_DIST_W) + dp * SWING_DIST_W);
 }
 // 点数と必須項目から見た「届いているレベル」
+//   必須項目が足りないときは、点数で届いたレベルから1段だけ下げる（1つできないだけで大きく下がらないように）
 function swingEligible(row) {
-  let lv = swingLevelOf(swingOverall(row) ?? 0);
-  while (lv > 0 && swingReqMissing(row, lv).length) lv -= 1;
-  return lv;
+  const lv = swingLevelOf(swingOverall(row) ?? 0);
+  return lv > 0 && swingReqMissing(row, lv).length ? lv - 1 : lv;
 }
 // これまでの採点を古い順にたどって、今のレベルを決める（上がるときはすぐ、下がるときはゆっくり・1回に1段まで）
 function swingLevels(rowsNewFirst) {
