@@ -2875,3 +2875,17 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .swe-row.on .swe-why{display:flex}
 .swe-exp{color:#c8263a}
 .swc-item em.swc-req{color:#fff;margin-left:6px;font-size:11px}
+/* スイング採点：ベスト・スタッフの決まり */
+.sw-total .sw-best{margin-left:auto;font-style:normal;font-size:13.5px;font-weight:700;color:#e6cf98}
+.sw-total em.up+.sw-best{margin-left:10px}
+.sw-total .sw-best.new{color:#ffd36a}
+.sw-rules{margin:0 0 10px}
+.sw-rules>summary{cursor:pointer;list-style:none}
+.sw-rules>summary::-webkit-details-marker{display:none}
+.sw-rules ol{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.7}
+.swf-dist.warn{border:2px solid #c8263a}
+.sw-total .sw-lv{white-space:nowrap}
+.sw-meta{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:4px}
+.sw-meta em{font-style:normal;font-weight:700;font-size:14px}
+.sw-meta em.up{color:#9fe0b5!important}
+.sw-meta .sw-best{color:#e6cf98}.sw-meta .sw-best.new{color:#ffd36a}
