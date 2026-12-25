@@ -2133,6 +2133,7 @@ async function viewSwing(id) {
     </section>
     <h2 class="sw-h">スイング全体の色分け <small>P〇を押すと、その場面の説明が出ます</small></h2>
     <div class="sw-stage">${swingMap(s, state.swing.sel)}</div>
+    <button type="button" class="btn-block btn-sub sw-save" data-action="swing-save">📥 色分けの絵を画像で保存</button>
     <div class="sw-legend mini" aria-label="色の見方">${[[0, '赤'], [40, '黄'], [60, '緑'], [75, '青'], [90, '虹']].map(([n, l]) => `<span><i style="background:${swingTier(n).bg}"></i>${l}</span>`).join('')}<button type="button" class="sw-legend-link" data-action="swing-legend">色の見方 ›</button></div>
     <div id="sw-detail">${swingDetail()}</div>
     <details class="sw-scenes"><summary>🎞 10の場面でチェック <small>シルエットで1つずつ見る</small></summary>
@@ -2140,7 +2141,6 @@ async function viewSwing(id) {
       <div class="sw-ps" role="group" aria-label="場面を選ぶ" id="sw-ps">${swingPButtons(s, state.swing.sel)}</div>
       <div id="sw-detail2">${swingDetail()}</div>
     </details>
-    <button type="button" class="btn-block btn-sub sw-save" data-action="swing-save">📥 色分けの絵を画像で保存</button>
     ${s.gained?.length ? `<section class="sw-gain"><b>🎉 今回できるようになったこと</b>${s.gained.map((c) => `<span>✓ ${esc(c.p)} ${esc(c.easy)}</span>`).join('')}</section>` : ''}
     ${cur.note ? `<div class="sw-note"><b>コーチより</b><p class="pre">${esc(cur.note)}</p></div>` : ''}
     <h2 class="sw-h">ショートゲームのバッジ <small>アプローチ・バンカーの動画でコーチが確認します</small></h2>
