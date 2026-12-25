@@ -2864,3 +2864,14 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .swh-total small{font-size:12px;color:var(--muted);margin-right:4px}
 .sw-map{aspect-ratio:1257/1250}
 .sw-map svg{position:static;display:block;width:100%;height:auto}
+/* 必須の免除（身体的な特徴でできない場合だけ） */
+.swf-exempt{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:8px 0;background:#fff}
+.swf-exempt>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;cursor:pointer;list-style:none}
+.swf-exempt>summary::-webkit-details-marker{display:none}
+.swf-exempt>summary .swf-mode{margin-left:auto}
+.swf-mode.ex{background:#5b4bb5;color:#fff}
+.swe-row{border-top:1px solid var(--line);padding:4px 0}
+.swe-row .swe-why{display:none;gap:6px;padding:0 12px 8px 42px;flex-direction:column}
+.swe-row.on .swe-why{display:flex}
+.swe-exp{color:#c8263a}
+.swc-item em.swc-req{color:#fff;margin-left:6px;font-size:11px}

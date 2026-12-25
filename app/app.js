@@ -1910,7 +1910,22 @@ const SWING_REQUIRED = (() => {
 const swingReqLevel = (id) => { const k = Object.keys(SWING_REQUIRED).map(Number).sort((x, y) => x - y).find((kk) => SWING_REQUIRED[kk].includes(id)); return k ?? null; };
 const swingReqUpTo = (lv) => [...new Set(Object.entries(SWING_REQUIRED).filter(([k]) => Number(k) <= lv).flatMap(([, v]) => v))];
 // そのレベルに足りない必須項目（古い形の採点は必須項目を見ない）
-const swingReqMissing = (row, lv) => { if (!swingIsV2(row)) return []; const ch = swingChecks(row); return swingReqUpTo(lv).filter((id) => !ch.has(id)).map((id) => SWING_CHECK.find((c) => c.id === id)); };
+// 必須の免除：身体的な特徴（ケガ・痛み、体の柔らかさ・体格、年齢・体力）でどうしてもできない場合だけ
+//   ・免除しても、その項目の点数は入らない（レベルの条件から外すだけ）
+//   ・1人2項目まで。上級者1までのレベルにだけ効く（上級者2から上は全項目が必要）
+//   ・3か月ごとに見直す（期限を過ぎた免除は効かない）
+//   ・会員の画面には「免除」と出さない（中間目標の「必須」から外れるだけ）
+const SWING_EXEMPT_MAX = 2;
+const SWING_EXEMPT_UPTO = 6; // 上級者1
+const SWING_EXEMPT_DAYS = 90;
+const SWING_EXEMPT_REASONS = [['injury', 'ケガ・痛み'], ['body', '体の柔らかさ・体格'], ['age', '年齢・体力']];
+// その採点の日に効いている免除
+const swingExempt = (row) => new Set(swingIsV2(row) ? (row.scores.exempt || []).filter((x) => x?.id && (!x.until || x.until >= row.scored_on)).map((x) => x.id) : []);
+const swingReqMissing = (row, lv) => {
+  if (!swingIsV2(row)) return [];
+  const ch = swingChecks(row); const ex = lv <= SWING_EXEMPT_UPTO ? swingExempt(row) : new Set();
+  return swingReqUpTo(lv).filter((id) => !ch.has(id) && !ex.has(id)).map((id) => SWING_CHECK.find((c) => c.id === id));
+};
 // 飛距離：初回カウンセリングで決めた目標にどれだけ届いたか（店舗の基準表と同じ考え方。目標に届いたら100点）
 //   ドライバー：1ヤード足りないごとに2点（50ヤード足りないと0点）／7番アイアン：1ヤード足りないごとに約3.3点（30ヤードで0点）
 const SWING_DIST_W = 0.2; // 総合点に入れる割合
@@ -2195,6 +2210,7 @@ function swingDistFromSubs(subs) {
   };
 }
 async function viewSwingAdmin(memberId) {
+  if (!state.staffNames) state.staffNames = await sb.from('profiles').select('id, name').eq('role', 'admin').then((r) => Object.fromEntries((r.data || []).map((x) => [x.id, x.name])), () => ({}));
   const [m, rows, lessons, recv, subDist] = await Promise.all([
     must(sb.from('profiles').select('id, name').eq('id', memberId).maybeSingle()),
     loadSwingScores(memberId, 20),
@@ -2214,6 +2230,11 @@ async function viewSwingAdmin(memberId) {
   const last = rows.find(swingIsV2);
   const ch = swingChecks(last);
   const near = new Set(last?.scores?.near || []);
+  // 前回の免除（期限が切れたものは、チェックを外した状態で見せて、続けるかを選んでもらう）
+  const exPrev = new Map((last?.scores?.exempt || []).filter((x) => x?.id).map((x) => [x.id, x]));
+  state.swingPrevExempt = { ...(state.swingPrevExempt || {}), [memberId]: [...exPrev.values()] };
+  const reqIds = swingReqUpTo(SWING_EXEMPT_UPTO);
+  const staffName = (id) => (state.staffNames || {})[id] || '';
   const lvs = swingLevels(rows);
   const tg = last?.scores?.target || {};
   const dd = { driver: subDist?.driver ?? last?.scores?.dist?.driver ?? '', iron7: subDist?.iron7 ?? last?.scores?.dist?.iron7 ?? '' };
@@ -2245,6 +2266,16 @@ async function viewSwingAdmin(memberId) {
       <details class="swc-p"><summary><b>⛳</b><span>アプローチ・バンカー（バッジ・点数には入りません）</span></summary>
         ${SWING_SHORT.map((b) => `<label class="swc-item"><input type="checkbox" name="chk" value="${b.id}"${ch.has(b.id) ? ' checked' : ''}><span>${b.ic} ${esc(b.text)}</span></label>`).join('')}
       </details>
+      <details class="swf-exempt"${exPrev.size ? ' open' : ''}><summary><b>必須の免除</b> <span class="muted small">身体的な特徴でどうしてもできない場合だけ</span><span class="swf-mode${exPrev.size ? ' on' : ''}" id="swf-ex-mode">${exPrev.size ? `免除あり（${exPrev.size}）` : 'なし'}</span></summary>
+        <p class="muted small" style="margin:4px 0 8px">ケガ・痛み、体の柔らかさ・体格、年齢・体力で、どうしてもできない項目だけ免除できます。<b>苦手なだけの項目は免除しません</b>（「これから直していきたいところ」に入れてください）。免除しても点数は入らず、レベルの条件から外れるだけです。1人${SWING_EXEMPT_MAX}項目まで、上級者1までのレベルに効きます。3か月ごとに見直します。会員の画面には「免除」とは出ません。</p>
+        ${reqIds.map((id) => {
+          const c = SWING_CHECK.find((x) => x.id === id); const pv = exPrev.get(id); const expired = pv?.until && pv.until < today();
+          return `<div class="swe-row${pv ? ' on' : ''}"><label class="swc-item"><input type="checkbox" name="ex" value="${id}"${pv && !expired ? ' checked' : ''}><span>${esc(id)} ${esc(c.text)}<em class="swc-req">${esc(SWING_LEVELS[swingReqLevel(id)][0])}〜必須</em>
+              ${pv ? `<small class="swc-easy">${expired ? `<b class="swe-exp">見直しの期限が切れています（${fmtDate(pv.until)}）。続けるならチェックし直してください</b>` : `免除中：${fmtDate(pv.until)} まで${pv.by ? `・${esc(staffName(pv.by) || 'スタッフ')}` : ''}`}</small>` : ''}</span></label>
+            <div class="swe-why"><select name="ex_r_${id}" aria-label="${id} の免除の理由"><option value="">理由を選ぶ</option>${SWING_EXEMPT_REASONS.map(([v, l]) => `<option value="${v}"${pv?.reason === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+              <input name="ex_m_${id}" maxlength="200" value="${esc(pv?.memo || '')}" placeholder="具体的に（例：右肩の手術歴があり、トップで肘が上がらない）"></div></div>`;
+        }).join('')}
+      </details>
       <div class="swf-focus">
         <b>これから直していきたいところ（会員の画面のいちばん目立つところに出ます）</b> <span class="swf-mode" id="swf-mode"></span>
         <p class="muted small" style="margin:2px 0 6px">「自動」のままなら、点数の低い場面から、まだできていない項目を3つ自動で出します。選んだときは、選んだものだけを出します。言い方は、そのままでも、書き換えてもかまいません。</p>
@@ -2261,7 +2292,7 @@ async function viewSwingAdmin(memberId) {
       <textarea id="sw-note" name="note" rows="3" maxlength="1000">${esc(last?.note || '')}</textarea>
       <button class="btn-block btn-gold" type="submit">採点を保存して会員に表示する</button>
     </form>
-    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　スイング点 <b>${swingTotal(r) ?? '—'}</b>・総合点 <b>${swingOverall(r) ?? '—'}</b>${lvs.has(r.id) ? `・${esc(SWING_LEVELS[lvs.get(r.id)][0])}` : ''}${swingIsCustom(r) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
+    ${rows.length ? `<div class="section-title"><h2>これまでの採点</h2></div><div class="card">${rows.map((r) => `<div class="list-item small"><span>${fmtDate(r.scored_on)}　スイング点 <b>${swingTotal(r) ?? '—'}</b>・総合点 <b>${swingOverall(r) ?? '—'}</b>${lvs.has(r.id) ? `・${esc(SWING_LEVELS[lvs.get(r.id)][0])}` : ''}${swingIsCustom(r) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}${swingExempt(r).size ? ` <span class="swf-mode ex">必須免除 ${swingExempt(r).size}</span>` : ''}</span><button type="button" class="btn-sm btn-sub" data-action="swing-del" data-id="${r.id}" data-member="${m.id}">削除</button></div>`).join('')}</div>` : ''}
   </div>` + adminNav('admin/members');
 }
 // 「これから直していきたいところ」がカスタム中（1つでも「自動」以外）か
@@ -2279,7 +2310,8 @@ function swingFormRow(f) {
   const num = (n) => { const v = Number(f[n]?.value); return v > 0 ? Math.round(v) : null; };
   return { scores: { v: 2, checks: [...f.querySelectorAll('input[name="chk"]:checked')].map((x) => x.value),
     near: [...f.querySelectorAll('input[name="near"]:checked')].map((x) => x.value),
-    target: { driver: num('t_driver'), iron7: num('t_iron7') }, dist: { driver: num('e_driver'), iron7: num('e_iron7') } } };
+    target: { driver: num('t_driver'), iron7: num('t_iron7') }, dist: { driver: num('e_driver'), iron7: num('e_iron7') },
+    exempt: [...f.querySelectorAll('input[name="ex"]:checked')].map((x) => ({ id: x.value })) }, scored_on: f.scored_on?.value || today() };
 }
 function swingFormSum(f) {
   const got = {}; let sum = 0;
@@ -2292,7 +2324,12 @@ function swingFormSum(f) {
 }
 document.addEventListener('change', (ev) => {
   const f = ev.target.closest?.('.sw-form'); if (!f) return;
-  if (['chk', 'near', 't_driver', 't_iron7', 'e_driver', 'e_iron7'].includes(ev.target.name)) swingFormSum(f);
+  if (['chk', 'near', 'ex', 't_driver', 't_iron7', 'e_driver', 'e_iron7'].includes(ev.target.name)) swingFormSum(f);
+  if (ev.target.name === 'ex') {
+    const n = f.querySelectorAll('input[name="ex"]:checked').length;
+    const el = f.querySelector('#swf-ex-mode'); if (el) { el.textContent = n ? `免除あり（${n}）` : 'なし'; el.classList.toggle('on', !!n); }
+    ev.target.closest('.swe-row')?.classList.toggle('on', ev.target.checked);
+  }
   if (/^f_id_/.test(ev.target.name)) swingFocusMode(f);
 });
 
@@ -4871,7 +4908,7 @@ async function viewMemberDetail(id, tab) {
   return header(m.name || '会員詳細', 'admin/members') + `<div class="content wide md-page">
     ${m.deletion_requested_at ? `<div class="notice warn-box">この会員はアカウントの削除を申し込んでいます。<b>${fmtDate(deleteOn(m))}</b> にすべての記録が削除されます（それまでに会員がログインすると元に戻せます）。</div>`
       : m.cancel_at ? `<div class="notice">Webで解約済みです。<b>${fmtDate(m.cancel_at)}</b> まで利用できます。</div>` : ''}
-    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点${swingIsCustom(mSwing?.[0]) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
+    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点${swingIsCustom(mSwing?.[0]) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}${swingExempt(mSwing?.[0]).size ? ` <span class="swf-mode ex">必須免除 ${swingExempt(mSwing[0]).size}</span>` : ''}${(mSwing?.[0]?.scores?.exempt || []).some((x) => x?.until && x.until < today()) ? ' <span class="swf-mode on">免除の見直し</span>' : ''}</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
     <div class="md-tabs" role="tablist">${tabs.map(([k, label, , badge, bc]) => `<button type="button" role="tab" data-action="md-tab" data-tab="${k}" class="${k === cur ? 'on' : ''}" aria-selected="${k === cur}">${label}${badge ? `<em class="${bc || ''}">${badge}</em>` : ''}</button>`).join('')}</div>
     ${tabs.map(([k, , html]) => `<section class="md-pane" data-pane="${k}"${k === cur ? '' : ' hidden'}>${html}</section>`).join('')}
   </div>` + adminNav('admin/members');
@@ -7722,6 +7759,16 @@ const forms = {
       if (id === '__free') { if (!text) throw new Error(`これから直していきたいところの${k + 1}つ目：「自由に書く」を選んだときは、文を入れてください`); return { id: null, text }; }
       return id ? { id, text } : null;
     }).filter(Boolean);
+    // 必須の免除（身体的な特徴でできない場合だけ・理由が必要・1人2項目まで）
+    const prevEx = new Map(((state.swingPrevExempt || {})[f.dataset.member] || []).map((x) => [x.id, x]));
+    const exempt = [...f.querySelectorAll('input[name="ex"]:checked')].map((x) => {
+      const id = x.value; const reason = f[`ex_r_${id}`].value; const memo = f[`ex_m_${id}`].value.trim();
+      if (!reason) throw new Error(`${id} の免除：理由（ケガ・痛み／体の柔らかさ・体格／年齢・体力）を選んでください`);
+      if (!memo) throw new Error(`${id} の免除：どんな身体的な特徴でできないのか、具体的に書いてください`);
+      const pv = prevEx.get(id); const keep = pv && pv.until && pv.until >= today();
+      return { id, reason, memo, by: keep ? pv.by : state.profile.id, since: keep ? pv.since : today(), until: keep ? pv.until : isoDaysFrom(SWING_EXEMPT_DAYS).slice(0, 10) };
+    });
+    if (exempt.length > SWING_EXEMPT_MAX) throw new Error(`必須の免除は、1人${SWING_EXEMPT_MAX}項目までです`);
     const comments = {}, drills = {};
     for (const [id] of SWING_P) {
       const c = f[`c_${id}`].value.trim(); if (c) comments[id] = c;
@@ -7730,7 +7777,7 @@ const forms = {
     await must(sb.from('swing_scores').insert({
       member_id: f.dataset.member, lesson_id: f.lesson_id.value || null, scored_on: f.scored_on.value || today(),
       scores: { v: 2, checks, focus, near: [...f.querySelectorAll('input[name="near"]:checked')].map((x) => x.value).filter((id) => !checks.includes(id)),
-        target: swingFormRow(f).scores.target, dist: swingFormRow(f).scores.dist }, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
+        target: swingFormRow(f).scores.target, dist: swingFormRow(f).scores.dist, exempt }, comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
     }));
     toast('採点を保存しました。会員のホームとスイング採点の画面に表示されます'); render();
   },
