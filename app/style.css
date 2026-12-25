@@ -2924,3 +2924,4 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .sw-scenes>summary,.sw-more>summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 8px}
 .sw-scenes>summary small,.sw-more>summary small{grid-column:1;display:block}
 .sw-scenes>summary::after,.sw-more>summary::after{grid-column:2;grid-row:1 / span 2}
+.sw-scenes #sw-detail2 .sw-detail{border:1px solid var(--line)}
