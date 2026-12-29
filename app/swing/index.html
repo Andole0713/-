@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v57</div>
+      <div id="hVer">v58</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -485,7 +485,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
     </div></div>
     <div class="row"><div class="lb">検知感度</div><input type="range" id="rSens" min="1" max="10" step="1"><div class="val" id="vSens"></div></div>
     <div class="row"><div class="lb">判定方法</div><div class="seg" id="segTrig">
-      <button data-v="sound">打球音</button><button data-v="both">動き＋音</button><button data-v="motion">動きのみ</button>
+      <button data-v="sound">打球音</button><button data-v="both">動き＋音（おすすめ）</button><button data-v="motion">動きのみ</button>
     </div></div>
     <div class="row"><div class="lb">音の感度</div><input type="range" id="rAsens" min="1" max="10" step="1"><div class="val" id="vAsens"></div></div>
     <button class="act-btn" id="bRef2">無人の背景を記録し直す</button>
@@ -655,7 +655,7 @@ var $=function(s){return document.querySelector(s)};
 /* ============ state ============ */
 var DEF={guide:'dtl',mirror:false,scale:.44,cx:.5,cy:.62,op:.6,zoom:1,face:'environment',
          dur:120,cd:0,q:'hi',
-         img:null,cut:true,auto:'off',sens:5,post:5,trig:'sound',asens:5};
+         img:null,cut:true,auto:'off',sens:5,post:5,trig:'both',asens:5};
 var gAR=0.5,gAX=0.5;
 /* where the body sits inside each guide image, as a fraction of its width.
    the DTL art reserves its right half for the club, so its body is left of centre */
@@ -933,8 +933,9 @@ function beginRec(){
   if(autoRec){
     /* auto mode runs open-ended: the swing decides when to stop */
     swingT=-1;baseM=0;baseN=0;hotN=0;
-    recTimer=setTimeout(function(){discard=true;stopRec()},(soundOnly()?MAXREC_SND:MAXREC)*1000);
-    autoBadge(soundOnly()?'録画中':'スイング待ち');
+    recTimer=setTimeout(function(){discard=true;stopRec()},(soundStart()?MAXREC_SND:MAXREC)*1000);
+    hist=[];lastChecked=0;
+    autoBadge(soundStart()?'録画中・打球を待っています':'録画中・スイングを待っています');
   }else{
     /* the tap decides the length: it runs until the button is pressed again.
        The cap is only there so a recording left running cannot fill the phone,
@@ -959,7 +960,7 @@ function tick(){
      froze, and the take is stopped there as it is (see visibilitychange) */
   if(document.visibilityState==='visible'&&Date.now()-visSince>3000&&
      frameN>10&&Date.now()-lastFrameAt>2500){onFreeze((lastFrameAt-recT0)/1000);return}
-  var p=Math.min(1,el/((autoRec?(soundOnly()?MAXREC_SND:MAXREC):S.dur)||1));
+  var p=Math.min(1,el/((autoRec?(soundStart()?MAXREC_SND:MAXREC):S.dur)||1));
   $('#recArc').setAttribute('stroke-dashoffset',(295.31*(1-p)).toFixed(1));
   $('#recTime').textContent='● '+mmss(el)+(autoRec?'':'　もう一度押して停止');
   recRaf=requestAnimationFrame(tick);
@@ -1354,12 +1355,22 @@ var autoState='idle',stillN=0,moveN=0,coolUntil=0,autoTimer=null,warmUntil=0;
 var autoTakes=0;   /* takes saved in this run of automatic recording */
 var autoRec=false,discard=false,swingT=-1,baseM=0,baseN=0,hotN=0,hotStart=0;
 var emptyRef=null,refSig='',occ=-1,quietMs=0,presN=0;
+var hist=[],lastChecked=0;   /* motion+sound: recent motion, and the impact already judged */
 /* sound-only needs a working mic; without one it degrades to the motion path */
 function soundOnly(){return S.trig==='sound'&&!!anal}
+/* sound and motion+sound both start rolling as soon as someone stands in the
+   guide box (the address is then always in the take) and let the impact decide */
+function soundStart(){return (S.trig==='sound'||S.trig==='both')&&!!anal}
+/* motion+sound: an impact counts only if the guide box moved hard around it,
+   so a neighbour's shot at a busy range is not taken for ours */
+function soundBoth(){return S.trig==='both'&&!!anal}
+/* show the raw numbers on the badge only when debugging (swingframe.debug = 1) */
+var DEBUG=false;try{DEBUG=localStorage.getItem('swingframe.debug')==='1'}catch(e){}
 var MAXREC=15;   /* give up on a swing after this many seconds */
-var MAXREC_SND=30;
+var MAXREC_SND=60;   /* addressing, re-teeing and practice swings can take a while */
 
-function autoBadge(txt){
+function autoBadge(txt,dbg){
+  if(DEBUG&&dbg)txt+=' '+dbg;
   var b=$('#bAuto');
   if(S.auto==='off'||!started){b.style.display='none';return}
   b.style.display='';
@@ -1368,13 +1379,24 @@ function autoBadge(txt){
 function autoReset(hard){
   autoState='idle';stillN=0;moveN=0;presN=0;prevF=null;quietMs=0;
   if(hard)coolUntil=Date.now()+2500;
-  autoBadge('待機中');
+  autoBadge('人を待っています');
 }
 /* ---- impact sound ----
    A struck ball is a sharp transient far above the room's noise floor; a
    practice swing is only air. Watching the peak at 50Hz catches the crack
    regardless of framing, light or how small the ball looks. */
 var actx=null,anal=null,abuf=null,aPeak=0,aRecent=0,aFloor=0.02,lastImpact=0,aTimer=null,hasMic=false;
+/* The audio thread (AudioWorklet) looks at every sample and reports, every
+   20ms, the loudest moment and how sharply it rose above the moment before.
+   A busy page cannot make it miss a 5ms crack, which the 20ms poll of the
+   analyser could. Without AudioWorklet the analyser poll is the fallback. */
+var WORKLET='class P extends AudioWorkletProcessor{constructor(){super();this.pk=0;this.att=0;this.avg=0.01;this.n=0}'+
+  'process(ins){var ch=ins[0]&&ins[0][0];if(ch){var m=0;for(var i=0;i<ch.length;i++){var v=ch[i]<0?-ch[i]:ch[i];if(v>m)m=v}'+
+  'var a=m/(this.avg+1e-4);if(a>this.att)this.att=a;if(m>this.pk)this.pk=m;this.avg=this.avg*0.95+m*0.05;'+
+  'this.n+=ch.length;if(this.n>=960){this.port.postMessage([this.pk,this.att]);this.pk=0;this.att=0;this.n=0}}return true}}'+
+  'registerProcessor("sf-peak",P);';
+var ATT_MIN=2.5;   /* a crack jumps well above the moment before it; a loud steady noise does not */
+var wNode=null,aPrev=0.01;
 function startAudio(st){
   if(!st||!st.getAudioTracks||!st.getAudioTracks().length){anal=null;return}
   try{
@@ -1387,20 +1409,35 @@ function startAudio(st){
     anal.fftSize=1024;anal.smoothingTimeConstant=0;
     src.connect(anal);
     abuf=new Uint8Array(anal.fftSize);
+    if(wNode){try{wNode.disconnect()}catch(e){}wNode=null}
+    if(actx.audioWorklet&&window.AudioWorkletNode){
+      var url=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));
+      actx.audioWorklet.addModule(url).then(function(){
+        var n=new AudioWorkletNode(actx,'sf-peak');
+        var mute=actx.createGain();mute.gain.value=0;
+        src.connect(n);n.connect(mute);mute.connect(actx.destination);
+        n.port.onmessage=function(e){onPeak(e.data[0],e.data[1])};
+        wNode=n;
+      }).catch(function(){}).then(function(){URL.revokeObjectURL(url)});
+    }
     if(!aTimer)aTimer=setInterval(audioTick,20);
   }catch(e){anal=null}
 }
 function soundTh(){return 0.06+(10-(S.asens||5))*0.03}
 function audioTick(){
-  if(!anal)return;
+  if(!anal||wNode)return;   /* the audio thread reports on its own when it runs */
   anal.getByteTimeDomainData(abuf);
   var mx=0,i,v;
   for(i=0;i<abuf.length;i++){v=Math.abs(abuf[i]-128)/128;if(v>mx)mx=v}
+  var att=mx/(aPrev+1e-4);aPrev=aPrev*0.7+mx*0.3;
+  onPeak(mx,att);
+}
+function onPeak(mx,att){
   aPeak=mx;
   /* hold the recent maximum so a 90ms crack stays readable on screen */
   aRecent=Math.max(mx,aRecent*0.97);
   var th=Math.max(soundTh(),aFloor*3.5);
-  if(mx>th&&Date.now()-lastImpact>400)lastImpact=Date.now();
+  if(mx>th&&att>=ATT_MIN&&Date.now()-lastImpact>400)lastImpact=Date.now();
   /* noise floor ignores the transient itself so one loud crack cannot
      desensitise the detector for the next shot */
   aFloor=aFloor*0.98+Math.min(mx,th)*0.02;
@@ -1451,7 +1488,7 @@ function captureRef(silent){
 function autoTick(){
   if(S.auto==='off'||!stream||cdTimer){prevF=null;return}
   if(Date.now()<warmUntil)return;               /* let exposure settle */
-  if(!recording&&Date.now()<coolUntil){autoBadge('休止中');return}
+  if(!recording&&Date.now()<coolUntil){autoBadge('ひと休み中');return}
   var m=sampleMotion();
   if(m<0)return;
   if(recording){onSwingSample(m);return}
@@ -1464,7 +1501,7 @@ function onSetupSample(m){
   var moveTh=14-(S.sens||5),stillTh=moveTh*0.4;
   if(m<stillTh)quietMs+=100; else quietMs=0;
   if(!emptyRef){
-    autoBadge('背景を記録中 '+Math.min(15,Math.round(quietMs/100))+'/15');
+    autoBadge('背景を記録中…（枠の外に出てください）',Math.min(15,Math.round(quietMs/100))+'/15');
     if(quietMs>=1500)captureRef(true);
     return;
   }
@@ -1475,19 +1512,19 @@ function onSetupSample(m){
   if(occ>0.75){
     autoState='idle';moveN=0;stillN=0;
     emptyRef=null;quietMs=0;
-    autoBadge('明るさ変化 背景再取得');
+    autoBadge('明るさが変わったので、背景を記録し直します');
     return;
   }
   if(occ>=0&&occ<0.06){          /* nobody in frame: never arm */
     autoState='idle';moveN=0;stillN=0;
-    autoBadge('待機中 人'+pct);
+    autoBadge('人を待っています','人'+pct);
     return;
   }
   /* sound mode: the impact decides when to stop, so there is nothing to wait
      for at the front — start rolling as soon as somebody is standing there */
-  if(soundOnly()){
+  if(soundStart()){
     presN++;
-    autoBadge('人あり '+pct+' '+Math.min(5,presN)+'/5');
+    autoBadge('構えを待っています','人'+pct+' '+Math.min(5,presN)+'/5');
     if(presN>=5){
       presN=0;
 
@@ -1497,13 +1534,13 @@ function onSetupSample(m){
     return;
   }
   if(autoState==='idle'){
-    if(m>moveTh){moveN++;if(moveN>=2){autoState='armed';stillN=0;autoBadge('構え待ち 人'+pct)}}
-    else{moveN=0;autoBadge('人あり '+pct)}
+    if(m>moveTh){moveN++;if(moveN>=2){autoState='armed';stillN=0;autoBadge('構えを待っています','人'+pct)}}
+    else{moveN=0;autoBadge('構えを待っています','人'+pct)}
     return;
   }
   if(m<stillTh){
     stillN++;
-    autoBadge('静止 '+Math.min(6,stillN)+'/6');
+    autoBadge('まもなく録画を始めます',Math.min(6,stillN)+'/6');
     if(stillN>=6){
       autoState='idle';stillN=0;moveN=0;
 
@@ -1511,7 +1548,7 @@ function onSetupSample(m){
       beginRec();
     }
   }else{
-    stillN=0;autoBadge('構え待ち 人'+pct);
+    stillN=0;autoBadge('構えを待っています','人'+pct);
   }
 }
 function swingTh(){
@@ -1522,46 +1559,71 @@ function swingTh(){
 function onSwingSample(m){
   if(!autoRec)return;
   if(swingT>0){
-    autoBadge('スイング検知 +'+((Date.now()-recT0)/1000-swingT).toFixed(1)+'s');
+    autoBadge('スイングを記録しました','+'+((Date.now()-recT0)/1000-swingT).toFixed(1)+'s');
+    return;
+  }
+  if(soundBoth()){
+    /* keep the last few seconds of motion so the impact can be checked against it */
+    var now=Date.now();
+    hist.push({t:now,m:m});
+    while(hist.length&&hist[0].t<now-3000)hist.shift();
+    if(baseN<10){
+      baseM=(baseM*baseN+Math.min(m,20))/(baseN+1);baseN++;
+      autoBadge('録画中・打球を待っています','基準'+baseN+'/10');
+      return;
+    }
+    var bth=swingTh();
+    autoBadge('録画中・打球を待っています','動'+m.toFixed(0)+'/'+bth.toFixed(0)+' 音'+Math.round(aRecent*100));
+    /* judge an impact once the moments just after it have been sampled too */
+    if(lastImpact>recT0+400&&lastImpact!==lastChecked&&now>lastImpact+400){
+      lastChecked=lastImpact;
+      var moved=hist.some(function(h){return h.t>=lastImpact-1500&&h.t<=lastImpact+400&&h.m>bth});
+      if(!moved){autoBadge('ほかの音なので記録しません');return}
+      swingT=Math.max(0,(lastImpact-recT0)/1000-0.1);
+      var lft=Math.max(0.4,(S.post||2.5)-(now-lastImpact)/1000);
+      clearTimeout(recTimer);
+      recTimer=setTimeout(stopRec,lft*1000);
+      autoBadge('スイングを記録しました');
+    }
     return;
   }
   if(soundOnly()){
     var sth=Math.round(Math.max(soundTh(),aFloor*3.5)*100);
-    autoBadge('録画中 音'+Math.round(aRecent*100)+'/'+sth);
+    autoBadge('録画中・打球を待っています','音'+Math.round(aRecent*100)+'/'+sth);
     if(lastImpact>recT0+400){         /* struck since this take began */
       swingT=Math.max(0,(lastImpact-recT0)/1000-0.1);
       var left=Math.max(0.4,(S.post||2.5)-(Date.now()-lastImpact)/1000);
       clearTimeout(recTimer);
       recTimer=setTimeout(stopRec,left*1000);
-      autoBadge('打球音を検知');
+      autoBadge('スイングを記録しました');
     }
     return;
   }
   if(baseN<10){
     baseM=(baseM*baseN+m)/(baseN+1);baseN++;
-    autoBadge('基準取得 '+baseN+'/10');
+    autoBadge('録画中・準備しています',baseN+'/10');
     return;
   }
   var th=swingTh(),useSnd=(S.trig==='both'&&!!anal);
-  autoBadge('待ち 動'+m.toFixed(0)+'/'+th.toFixed(0)+
+  autoBadge('録画中・スイングを待っています','動'+m.toFixed(0)+'/'+th.toFixed(0)+
     (useSnd?' 音'+Math.round(aRecent*100)+'/'+Math.round(Math.max(soundTh(),aFloor*3.5)*100)+((Date.now()-lastImpact<1500)?' ♪':''):''));
   if(m>th){
     if(!hotN)hotStart=Date.now();
     hotN++;
-    if(hotN>12){hotN=0}          /* 1.2s of sustained motion is not a swing */
+    if(hotN>25){hotN=0}          /* 2.5s of sustained motion is not a swing (a slow full swing can pass 1.2s) */
     return;
   }
   if(hotN>=2){                   /* burst rose and fell: that is a swing */
     if(useSnd&&(Date.now()-lastImpact)>900){
       hotN=0;                    /* moved like a swing but nothing was struck */
-      autoBadge('素振り判定');
+      autoBadge('素振りなので記録しません');
       return;
     }
     swingT=Math.max(0,(hotStart-recT0)/1000-0.15);
     var rest=Math.max(0.4,(S.post||2.5)-(Date.now()-hotStart)/1000);
     clearTimeout(recTimer);
     recTimer=setTimeout(stopRec,rest*1000);
-    autoBadge('スイング検知');
+    autoBadge('スイングを記録しました');
   }
   hotN=0;
 }
@@ -1687,7 +1749,7 @@ $('#camZoom').addEventListener('change',save);
 
 function syncSheet(){
   sgSlot.sync();sgGuide.sync();sgFace.sync();sgCd.sync();sgCut.sync();
-  rScale.sync();rOp.sync();rDur.sync();rSens.sync();rAsens.sync();sgAuto.sync();sgQ.sync();sgPost.sync();sgTrig.sync();autoBadge(autoState==='armed'?'構え待ち':'待機中');
+  rScale.sync();rOp.sync();rDur.sync();rSens.sync();rAsens.sync();sgAuto.sync();sgQ.sync();sgPost.sync();sgTrig.sync();autoBadge(autoState==='armed'?'構えを待っています':'人を待っています');
 }
 function applyAll(){
   /* "長さ" used to be the fixed length of a manual take — 8 seconds by default.
