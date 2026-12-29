@@ -2,6 +2,8 @@
 // 会員が送った動画を再生しながら、線・矢印・円・角度を書き込み、マイクで話した声と一緒に録画する。
 // 画面（canvas）をそのまま録るので、編集ソフトを使わずに1本の解説動画ができる。
 // openRecorder({ src, title }) → 使うと決めた動画の Blob（やめたら null）
+// 字幕：録画中に話した言葉を聞き取って「何秒目にどの文字」を記録しておき、録画のあとで一覧で直してから、
+//       動画をもう一度流しながら字幕を重ねて書き出す（動画と同じ長さの時間がかかる）。
 
 const COLORS = ['#ff3b30', '#ffd60a', '#ffffff', '#0a84ff'];
 const TOOLS = [['move', '✥', '動かす'], ['pen', '✎', 'ペン'], ['line', '／', '直線'], ['arrow', '↗', '矢印'], ['circle', '○', '円'], ['angle', '∠', '角度']];
@@ -12,6 +14,9 @@ function pickMime() {
   const list = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   return list.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
 }
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const SUB_MAX = 16; // 字幕1つの最大文字数（長い文は分ける）
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
@@ -30,7 +35,7 @@ export function openRecorder({ src, title = '' }) {
       <div class="rec-top"><b>🎙 解説動画を作る</b><span class="rec-sub">${esc(title)}</span><button type="button" class="rec-x" data-r="close" aria-label="閉じる">×</button></div>
       <div class="rec-stage"><canvas class="rec-cv"></canvas><div class="rec-load">動画を読み込んでいます…</div>
         <div class="rec-badge" hidden><i></i>録画中 <b class="rec-time">0:00</b></div>
-        <div class="rec-tip" hidden></div></div>
+        <div class="rec-tip" hidden></div><div class="rec-live" hidden></div></div>
       <div class="rec-bar">
         <div class="rec-row">
           <button type="button" data-r="play" class="rec-play" aria-label="再生・一時停止">▶</button>
@@ -46,12 +51,22 @@ export function openRecorder({ src, title = '' }) {
         </div>
         <div class="rec-row rec-main">
           <button type="button" data-r="rec" class="rec-go">● 録画を始める</button>
+          <label class="rec-subchk"><input type="checkbox" class="rec-sub-on"${SR ? ' checked' : ' disabled'}> 話した言葉を字幕にする<small>${SR ? '（録画のあとで直せます）' : '（このブラウザでは使えません。パソコンの Chrome なら使えます）'}</small></label>
           <span class="rec-hint">「✥ 動かす」で、書いた線や円をつかんで移動、端をつまんで長さ・大きさ・角度を変えられます。＋－で拡大・縮小（2本指でつまむ・マウスのホイールでも）。拡大中は「✥ 動かす」で何もない所をドラッグすると、見る場所を動かせます。録画中も操作できます。</span>
         </div>
       </div>
       <div class="rec-review" hidden>
-        <video class="rec-out" controls playsinline></video>
-        <div class="rec-review-btns"><button type="button" data-r="retake" class="rec-sub-btn">撮り直す</button><button type="button" data-r="use" class="rec-use">この動画を使う</button></div>
+        <div class="rec-rv-main">
+          <div class="rec-rv-vid"><video class="rec-out" controls playsinline></video><div class="rec-cap" hidden></div></div>
+          <div class="rec-subs" hidden>
+            <div class="rec-subs-head"><b>字幕を直す</b><small>聞き取りのまちがいを直したり、いらない字幕を消したりできます。▶ を押すと、その場面から再生します。</small></div>
+            <ol class="rec-subs-list"></ol>
+          </div>
+        </div>
+        <div class="rec-review-btns"><button type="button" data-r="retake" class="rec-sub-btn">撮り直す</button><button type="button" data-r="use-raw" class="rec-sub-btn" hidden>字幕なしで使う</button><button type="button" data-r="use" class="rec-use">この動画を使う</button></div>
+        <div class="rec-burn" hidden><p class="rec-burn-t">字幕を入れています… 0%</p><div class="rec-burn-bar"><i></i></div>
+          <p class="rec-burn-note">終わるまで、この画面を開いたままにしてください（動画と同じ長さの時間がかかります）。</p>
+          <button type="button" data-r="burn-cancel" class="rec-sub-btn">やめる</button></div>
       </div>`;
     document.body.appendChild(wrap);
     document.body.classList.add('rec-open');
@@ -70,6 +85,8 @@ export function openRecorder({ src, title = '' }) {
     const ZMAX = 4;
     let sel = null; let drag = null; // 動かす：選んでいる図形と、つかんでいる場所
     let rec = null; let chunks = []; let mic = null; let t0 = 0; let timer = null; let outUrl = ''; let objUrl = ''; let raf = 0; let closed = false;
+    // 字幕：subs は { s: 開始秒, e: 終了秒, text }。sr は聞き取り中の仕組み、burning は書き出し中の処理
+    let subs = []; let sr = null; let recLen = 0; let burning = null;
 
     // 動画は一度ダウンロードしてから使う（別のサーバーの動画のままだと、画面を録画できないため）
     fetch(src).then((r) => r.blob()).then((b) => {
@@ -342,11 +359,41 @@ export function openRecorder({ src, title = '' }) {
       rec.onstop = finish;
       rec.start(1000);
       t0 = Date.now();
+      subs = [];
+      if (SR && $('.rec-sub-on')?.checked) startSubs();
       $('.rec-badge').hidden = false; $('.rec-go').textContent = '■ 録画を止める'; $('.rec-go').classList.add('on');
       timer = setInterval(() => { const s = (Date.now() - t0) / 1000; $('.rec-time').textContent = fmt(s); if (s >= MAX_SEC) stopRec(); }, 250);
     }
+    // 話した言葉の聞き取り（字幕用）。聞き取り中の文は画面の下に出す（録画には映らない）
+    const now = () => (Date.now() - t0) / 1000;
+    function startSubs() {
+      const r = new SR(); r.lang = 'ja-JP'; r.continuous = true; r.interimResults = true;
+      let segStart = null; const live = $('.rec-live');
+      r.onresult = (e) => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const x = e.results[i]; if (segStart == null) segStart = Math.max(0, now() - 0.6);
+          if (x.isFinal) { const text = x[0].transcript.trim(); if (text) addSub(text, segStart, now() + 0.3); segStart = null; }
+          else interim += x[0].transcript;
+        }
+        live.textContent = interim; live.hidden = !interim;
+      };
+      // 黙っている時間が続くと止まるので、録画中は聞き取りを続ける
+      r.onend = () => { if (sr === r && rec && rec.state === 'recording') try { r.start(); } catch { /* 続けられないときは字幕なしで続ける */ } };
+      try { r.start(); sr = r; } catch { /* 字幕なしで録画を続ける */ }
+    }
+    function stopSubs() {
+      const r = sr; sr = null; if (r) try { r.stop(); } catch { /* なし */ }
+      $('.rec-live').hidden = true;
+    }
+    // 長い文は短く分けて、話した時間に合わせて並べる
+    function addSub(text, s0, e0) {
+      const parts = splitSub(text); const span = Math.max(0.8, e0 - s0); let at = s0;
+      parts.forEach((part) => { const d = Math.max(0.8, span * part.length / text.length); subs.push({ s: at, e: at + d, text: part }); at += d; });
+    }
     function stopRec() {
       if (!rec || rec.state === 'inactive') return;
+      recLen = now(); stopSubs();
       clearInterval(timer); rec.stop();
       mic?.getTracks().forEach((t) => t.stop()); mic = null;
       $('.rec-badge').hidden = true; $('.rec-go').textContent = '● 録画を始める'; $('.rec-go').classList.remove('on');
@@ -360,10 +407,68 @@ export function openRecorder({ src, title = '' }) {
       outUrl = URL.createObjectURL(blob);
       $('.rec-out').src = outUrl;
       $('.rec-review').hidden = false;
+      // 字幕の時間が重ならないように整える（次の字幕が始まる前に消す）
+      subs.sort((a, b) => a.s - b.s);
+      subs.forEach((x, i) => { const n = subs[i + 1]; if (n && x.e > n.s) x.e = Math.max(x.s + 0.4, n.s); if (recLen) x.e = Math.min(x.e, recLen + 0.5); });
+      renderSubs();
+    }
+    // 字幕の一覧（直す・消す・その場面から再生）
+    function renderSubs() {
+      const has = subs.length > 0;
+      $('.rec-subs').hidden = !has; $('[data-r="use-raw"]').hidden = !has;
+      $('[data-r="use"]').textContent = has ? '字幕を入れて使う' : 'この動画を使う';
+      $('.rec-subs-list').innerHTML = subs.map((x, i) => `<li><button type="button" data-r="sub-go" data-i="${i}" aria-label="${fmt(x.s)}から再生">▶ ${fmt(x.s)}</button>
+        <input type="text" class="rec-sub-in" data-i="${i}" value="${esc(x.text)}" maxlength="40" aria-label="${i + 1}つ目の字幕">
+        <button type="button" data-r="sub-del" data-i="${i}" aria-label="この字幕を消す">消す</button></li>`).join('');
+      showCap();
+    }
+    // 確かめ用：再生中の場面の字幕を、動画の上に出す（書き出すときと同じ位置）
+    function showCap() {
+      const t = $('.rec-out').currentTime || 0; const cap = $('.rec-cap');
+      const x = subs.find((q) => q.text.trim() && t >= q.s && t < q.e);
+      cap.textContent = x ? x.text : ''; cap.hidden = !x;
+    }
+    // 字幕を重ねて書き出す：録った動画をもう一度流し、1コマずつ字幕を描いて録り直す
+    async function burn() {
+      const list = subs.filter((x) => x.text.trim());
+      const box = $('.rec-burn'); box.hidden = false; prog(0);
+      const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = outUrl;
+      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('load')); });
+      const c = document.createElement('canvas'); c.width = v.videoWidth || cv.width; c.height = v.videoHeight || cv.height;
+      const x = c.getContext('2d');
+      const stream = c.captureStream(30);
+      // 声は、動画の音をそのまま使う（スピーカーには出さない）
+      const AC = window.AudioContext || window.webkitAudioContext; let ac = null;
+      try { ac = new AC(); const dest = ac.createMediaStreamDestination(); ac.createMediaElementSource(v).connect(dest); dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t)); } catch { /* 声なしになる */ }
+      const mr = new MediaRecorder(stream, { mimeType: pickMime(), videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 }); const out = [];
+      mr.ondataavailable = (e) => { if (e.data.size) out.push(e.data); };
+      const done = new Promise((res) => { mr.onstop = res; });
+      let stopped = false;
+      burning = { cancel: () => { stopped = true; v.pause(); try { mr.stop(); } catch { /* なし */ } } };
+      const total = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : recLen;
+      const paint = () => {
+        x.drawImage(v, 0, 0, c.width, c.height);
+        const t = v.currentTime; const cur = list.find((q) => t >= q.s && t < q.e);
+        if (cur) drawCap(x, c, cur.text);
+        if (total) prog(t / total);
+        if (!stopped && !v.ended) requestAnimationFrame(paint);
+      };
+      v.onended = () => setTimeout(() => { try { mr.stop(); } catch { /* なし */ } }, 200);
+      paint(); mr.start(1000);
+      try { await v.play(); } catch { burning.cancel(); }
+      await done;
+      try { await ac?.close(); } catch { /* なし */ }
+      burning = null; box.hidden = true;
+      if (stopped) return null;
+      return fixMp4(new Blob(out, { type: (mr.mimeType || 'video/webm').split(';')[0] }));
+    }
+    function prog(r) {
+      const pct = Math.max(0, Math.min(100, Math.round(r * 100)));
+      $('.rec-burn-t').textContent = `字幕を入れています… ${pct}%`; $('.rec-burn-bar i').style.width = `${pct}%`;
     }
     function close(result) {
       if (closed) return;
-      stopRec(); closed = true; cancelAnimationFrame(raf); video.pause();
+      stopRec(); stopSubs(); burning?.cancel(); closed = true; cancelAnimationFrame(raf); video.pause();
       if (objUrl) URL.revokeObjectURL(objUrl);
       if (outUrl && !result) URL.revokeObjectURL(outUrl);
       document.removeEventListener('keydown', onKey, true);
@@ -389,6 +494,12 @@ export function openRecorder({ src, title = '' }) {
     wrap.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-r="step"]')) e.preventDefault(); });
     $('.rec-seek').addEventListener('input', (e) => { if (video.duration) video.currentTime = Number(e.target.value) / 1000 * video.duration; });
     video.addEventListener('ended', () => { $('.rec-play').textContent = '▶'; });
+    $('.rec-out').addEventListener('timeupdate', showCap);
+    $('.rec-out').addEventListener('seeked', showCap);
+    $('.rec-subs-list').addEventListener('input', (e) => {
+      const i = e.target.dataset?.i; if (i == null || !subs[Number(i)]) return;
+      subs[Number(i)].text = e.target.value; showCap();
+    });
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('[data-r]'); if (!b) return;
       const r = b.dataset.r;
@@ -410,10 +521,48 @@ export function openRecorder({ src, title = '' }) {
       if (r === 'del' && sel) { snap(); shapes.splice(shapes.indexOf(sel), 1); sel = null; showDel(); }
       if (r === 'zoom') { const d = Number(b.dataset.v); if (d) zoomStep(d); else { aim.z = 1; aim.cx = cv.width / 2; aim.cy = cv.height / 2; zv(); } }
       if (r === 'rec') { if (rec && rec.state === 'recording') stopRec(); else startRec(); }
-      if (r === 'retake') { $('.rec-review').hidden = true; $('.rec-out').removeAttribute('src'); wrap._blob = null; }
-      if (r === 'use') close(wrap._blob);
+      if (r === 'retake') { $('.rec-review').hidden = true; $('.rec-out').removeAttribute('src'); wrap._blob = null; subs = []; renderSubs(); }
+      if (r === 'sub-go') { const o = $('.rec-out'); o.currentTime = subs[Number(b.dataset.i)]?.s || 0; o.play().catch(() => {}); }
+      if (r === 'sub-del') { subs.splice(Number(b.dataset.i), 1); renderSubs(); }
+      if (r === 'use-raw') close(wrap._blob);
+      if (r === 'burn-cancel') burning?.cancel();
+      if (r === 'use') {
+        if (!subs.some((x) => x.text.trim())) { close(wrap._blob); return; }
+        if (burning) return;
+        $('.rec-out').pause();
+        burn().then((out) => { if (out) close(out); }).catch(() => {
+          $('.rec-burn').hidden = true; burning = null;
+          alert('字幕を入れられませんでした。「字幕なしで使う」を選ぶか、パソコンの Chrome でお試しください。');
+        });
+      }
     });
   });
+}
+
+// 長い文を、読みやすい長さ（SUB_MAX 文字まで）に分ける。句読点のところで分ける
+function splitSub(text) {
+  const out = []; let cur = '';
+  text.replace(/\s+/g, ' ').split(/(?<=[、。！？!?])/).forEach((piece) => {
+    if ((cur + piece).length <= SUB_MAX) cur += piece;
+    else { if (cur) out.push(cur); while (piece.length > SUB_MAX) { out.push(piece.slice(0, SUB_MAX)); piece = piece.slice(SUB_MAX); } cur = piece; }
+  });
+  if (cur.trim()) out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+// 字幕を画面の下に描く（白い太字・黒い帯。横からはみ出すときは文字を小さくする）
+function drawCap(x, c, text) {
+  let size = Math.round(Math.min(c.width, c.height) / 14);
+  x.font = `800 ${size}px sans-serif`;
+  let w = x.measureText(text).width;
+  if (w > c.width * 0.9) { size = Math.floor(size * c.width * 0.9 / w); x.font = `800 ${size}px sans-serif`; w = x.measureText(text).width; }
+  const padX = size * 0.5; const padY = size * 0.3; const h = size + padY * 2;
+  const left = (c.width - w) / 2 - padX; const top = c.height - h - c.height * 0.05;
+  x.fillStyle = 'rgba(0,0,0,.7)';
+  if (x.roundRect) { x.beginPath(); x.roundRect(left, top, w + padX * 2, h, size * 0.3); x.fill(); } else x.fillRect(left, top, w + padX * 2, h);
+  x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillText(text, c.width / 2, top + h / 2);
+  x.textAlign = 'start'; x.textBaseline = 'alphabetic';
 }
 
 // iPhone・Mac の Safari で録った mp4 は、長さが「不明」のまま保存されることがある。

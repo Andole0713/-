@@ -2929,3 +2929,30 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 
 /* 音声入力の案内（キーボードのマイク） */
 .voice-hint{margin:6px 0 10px;line-height:1.5}
+
+/* 解説動画：字幕（録画中の聞き取り表示・録画後の字幕の直し・書き出し） */
+.rec-stage{position:relative}
+.rec-live{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:90%;background:rgba(0,0,0,.6);color:#e8efe9;font-size:14px;padding:4px 12px;border-radius:8px;pointer-events:none}
+.rec-subchk{display:flex;align-items:center;gap:6px;color:#e8efe9;font-size:13px;white-space:nowrap}
+.rec-subchk{flex:none}
+.rec-subchk small{color:#aeb7ab;white-space:nowrap}
+.rec-subchk input{width:18px;height:18px}
+.rec-review{overflow:auto}
+.rec-rv-main{display:flex;gap:14px;align-items:flex-start;justify-content:center;max-width:100%;width:100%}
+.rec-rv-vid{position:relative;flex:0 1 auto;min-width:0}
+.rec-rv-vid .rec-out{display:block;max-height:62vh}
+.rec-cap{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);max-width:92%;background:rgba(0,0,0,.7);color:#fff;font-weight:800;font-size:clamp(14px,2.4vw,22px);padding:4px 12px;border-radius:8px;pointer-events:none;text-align:center;white-space:nowrap}
+.rec-subs{flex:1 1 320px;max-width:420px;min-width:0;max-height:62vh;overflow:auto;background:rgba(255,255,255,.06);border-radius:10px;padding:10px}
+.rec-subs-head b{display:block;color:#fff}
+.rec-subs-head small{display:block;color:#aeb7ab;font-size:12px;line-height:1.5;margin:2px 0 8px}
+.rec-subs-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.rec-subs-list li{display:flex;gap:6px;align-items:center}
+.rec-subs-list button{flex:none;min-height:40px;padding:0 10px;border-radius:8px;background:rgba(255,255,255,.12);color:#fff;font-size:13px;white-space:nowrap}
+.rec-sub-in{flex:1;min-width:0;min-height:40px;font-size:16px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:#0d1610;color:#fff;padding:0 10px}
+.rec-burn{position:absolute;inset:0;background:rgba(5,9,6,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;color:#fff}
+.rec-burn-t{font-size:18px;font-weight:800;margin:0}
+.rec-burn-bar{width:min(360px,80%);height:10px;border-radius:99px;background:rgba(255,255,255,.15);overflow:hidden}
+.rec-burn-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--gold-2),var(--gold))}
+.rec-burn-note{font-size:13px;color:#aeb7ab;margin:0}
+.rec-burn button{min-height:44px;padding:0 20px;border-radius:999px}
+@media (max-width:800px){.rec-rv-main{flex-direction:column;align-items:center}.rec-subs{max-width:100%;width:100%;max-height:none}.rec-rv-vid .rec-out{max-height:45vh}.rec-subchk small{display:none}}
