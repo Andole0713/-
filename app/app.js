@@ -56,7 +56,36 @@ const fmtDate = (d) => (d ? String(d).slice(0, 10).replaceAll('-', '.') : '');
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD（端末の日付）
 
 let toastTimer;
+// 困ったときの案内文（docs/案内文の一覧.md の A1・A4・A5・A6）
+const MSG = {
+  net: '通信できませんでした。電波のよいところで、もう一度お試しください。',
+  login: 'しばらく操作がなかったため、ログインが切れました。もう一度ログインしてください。',
+  server: 'いま一時的につながりにくくなっています。少し時間をおいて、もう一度お試しください。',
+  other: 'うまくいきませんでした。もう一度お試しください。続くときは、コンシェルジュサポートかLINEでお知らせください。',
+};
+const HAS_JA = /[\u3040-\u30ff\u3400-\u9fff]/;
+// 英語のエラー（Failed to fetch・JWT expired など）を、お客様に分かる日本語にする。日本語のメッセージはそのまま
+function friendlyMsg(e) {
+  const msg = String(e?.message ?? e ?? ''); const code = String(e?.code || ''); const status = Number(e?.status || 0);
+  if (msg && HAS_JA.test(msg)) return msg;
+  if (!navigator.onLine || /failed to fetch|networkerror|network request failed|load failed|fetch failed|internet|timed? ?out|timeout/i.test(msg)) return MSG.net;
+  if (status === 401 || ['PGRST301', 'PGRST303'].includes(code) || /jwt|token.*(expired|invalid)|invalid.*token|not authenticated|refresh token|session.*(missing|expired)/i.test(msg)) return MSG.login;
+  if (status >= 500 || /upstream|unavailable|bad gateway|gateway|internal server|\b50[0234]\b/i.test(msg)) return MSG.server;
+  return MSG.other;
+}
+// 操作のエラーを、案内文にする（日本語のメッセージはそのまま。スタッフには元の文も添える）
+function errText(e) {
+  const raw = String(e?.message ?? e ?? '');
+  const f = friendlyMsg(e);
+  return f !== raw && state.profile?.role === 'admin' && raw ? `${f}（${raw.slice(0, 80)}）` : f;
+}
 function toast(msg, bad = false) {
+  // エラーのときは、技術的な英語の文を日本語の案内にする（スタッフには元の文も小さく添える）
+  if (bad) {
+    const raw = String(msg || '');
+    const f = friendlyMsg(raw);
+    msg = f !== raw && state.profile?.role === 'admin' && raw ? `${f}（${raw.slice(0, 80)}）` : f;
+  }
   $toast.textContent = msg;
   $toast.classList.toggle('bad', bad);
   $toast.classList.remove('hidden');
@@ -6463,9 +6492,11 @@ async function render() {
   if (location.hash !== state.curRoute) { state.prevRoute = state.curRoute || ''; state.curRoute = location.hash; }
   // 読み込みに時間がかかるときだけ、画面の上に細い読み込みバーを出す
   const slow = setTimeout(() => { if (seq === renderSeq) document.body.classList.add('is-loading'); }, 250);
+  // 10秒たっても読み込みが終わらないときは、案内ともう一度読み込むボタンを出す（A3）
+  const verySlow = setTimeout(() => { if (seq === renderSeq) showSlow(true); }, 10000);
   const paint = (html) => {
     if (seq !== renderSeq) return;
-    clearTimeout(slow);
+    clearTimeout(slow); clearTimeout(verySlow); showSlow(false);
     document.body.classList.remove('is-loading');
     const route = location.hash;
     const fresh = route !== paintedRoute;
@@ -6647,10 +6678,11 @@ async function render() {
         : '時間をおいてもう一度お試しください。'}<br><span class="muted small">（${esc(e.message)}）</span></div>
         <button data-action="reload">再読み込み</button> <a class="btn btn-sub" href="#/">ホームへ</a></div>`);
     }
-    paint(`<div class="content"><div class="error">読み込みに失敗しました：${esc(e.message)}</div>
-      <button data-action="reload">再読み込み</button> <button class="btn-sub" data-action="logout">ログアウト</button></div>`);
+    const admin = state.profile?.role === 'admin';
+    paint(`<div class="content"><div class="error">${esc(friendlyMsg(e))}${admin ? `<br><span class="muted small">（${esc(e.message)}）</span>` : ''}</div>
+      <button data-action="reload">もう一度読み込む</button> <button class="btn-sub" data-action="logout">ログアウト</button></div>`);
   } finally {
-    clearTimeout(slow);
+    clearTimeout(slow); clearTimeout(verySlow);
     if (seq === renderSeq) document.body.classList.remove('is-loading');
   }
 }
@@ -7015,6 +7047,8 @@ const actions = {
     el.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
   },
   reload: () => location.reload(),
+  'retry-render': () => { showSlow(false); render(); },
+  'app-update': () => location.reload(),
   logout: async () => { await signOutHere(); toLogin(); },
   'plan-detail': (el) => showPlanDetail(PLANS.find((p) => p.id === el.dataset.plan)),
   checkout: async (el) => {
@@ -8476,8 +8510,12 @@ document.addEventListener('click', async (ev) => {
   ev.preventDefault();
   // 長押しのコマ送りで、押した時点でもう1コマ進めてある（指を離したときのクリックでは動かさない）
   if (el.dataset.held) { delete el.dataset.held; return; }
+  // 処理の途中でもう一度押されても、2回目は受け付けない（A7）
+  if (el.dataset.busy) return;
+  el.dataset.busy = '1';
   badgeAt = 0; // 操作したあとは、メニューの件数を読み直す
-  try { await actions[el.dataset.action](el); } catch (e) { console.error(e); toast(e.message || 'エラーが発生しました', true); }
+  try { await actions[el.dataset.action](el); } catch (e) { console.error(e); logError(`action ${el.dataset.action}: ${e?.message || e}`); toast(errText(e), true); }
+  finally { delete el.dataset.busy; }
 });
 
 // 見比べ：どちらかの動画が横長なら、2本を縦に並べる（両方とも縦長なら横に並べる）
@@ -8612,10 +8650,13 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!sb) { toast('会員ログインは現在準備中です', true); return; }
   const btn = f.querySelector('button[type="submit"]');
-  if (btn) btn.disabled = true;
+  // 2回押されないように、終わるまでボタンを押せなくして「処理しています…」と出す（A7）
+  if (btn?.disabled) return;
+  const label = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.classList.add('is-busy'); if (!btn.querySelector('img, svg')) btn.textContent = '処理しています…'; }
   badgeAt = 0; // 保存したあとは、メニューの件数を読み直す
-  try { await forms[f.dataset.form](f, ev); } catch (e) { console.error(e); toast(e.message || 'エラーが発生しました', true); }
-  if (btn && btn.isConnected) btn.disabled = false;
+  try { await forms[f.dataset.form](f, ev); } catch (e) { console.error(e); logError(`form ${f.dataset.form}: ${e?.message || e}`); toast(errText(e), true); }
+  if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); if (label != null) btn.innerHTML = label; }
 });
 
 // 動画を選んだら、ファイル名と容量を表示してプレビューする
@@ -8702,6 +8743,37 @@ document.addEventListener('visibilitychange', () => {
 });
 // iPhone の Safari は、戻るボタンやアプリの切り替えで、前の画面をそのまま出すことがある
 window.addEventListener('pageshow', (e) => { if (e.persisted) refreshIfSafe(); });
+
+// 画面の上に出す帯（オフライン・読み込みが遅い・新しいバージョン）。A2・A3・A8
+function banner(id, html) {
+  let el = document.getElementById(id);
+  if (!html) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = id; el.className = 'app-banner'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = html;
+}
+function showSlow(on) {
+  banner('slow-banner', on ? '<span>読み込みに時間がかかっています。電波のよいところで、少しお待ちください。</span><button type="button" data-action="retry-render">もう一度読み込む</button>' : '');
+}
+// 電波がないとき：画面の上に出し続ける。電波が戻ったら、自動で読み込み直す（A2）
+function netState() { banner('net-banner', navigator.onLine ? '' : '<span>オフラインです。電波が戻ると、自動で読み込みます。</span>'); }
+window.addEventListener('offline', netState);
+window.addEventListener('online', () => { netState(); toast('つながりました'); refreshIfSafe(); });
+netState();
+// 新しいバージョン：サイトを更新するたびに version.txt の中身が変わる（.github/workflows/pages.yml で作る）。A8
+let appVersion = null;
+async function checkVersion() {
+  try {
+    const r = await fetch(`version.txt?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.text()).trim();
+    if (!v || v.length > 64) return;
+    if (appVersion === null) { appVersion = v; return; }
+    if (v !== appVersion) banner('update-banner', '<span>新しいバージョンがあります。</span><button type="button" data-action="app-update">更新する</button>');
+  } catch { /* 確かめられないときは何もしない */ }
+}
+checkVersion();
+setInterval(checkVersion, 30 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // 決済完了後：Webhook で契約状態が反映されるまで少し待つ
 async function waitForCheckout() {
