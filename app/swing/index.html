@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v58</div>
+      <div id="hVer">v59</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -480,9 +480,10 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <button data-v="std">標準</button><button data-v="hi">高画質</button><button data-v="max">最高</button>
     </div></div>
     <div class="note" style="margin-top:-2px">画質を上げるほど動画のサイズが大きくなります（高画質で10秒あたり約20MB）。</div>
-    <div class="row"><div class="lb">自動録画</div><div class="seg" id="segAuto">
+    <div class="row"><div class="lb">自動録画<small style="display:block;font-size:11px;color:var(--mut,#9aa3a0)">お試し</small></div><div class="seg" id="segAuto">
       <button data-v="off">オフ</button><button data-v="one">自動</button>
     </div></div>
+    <div class="note" style="margin-top:-2px">お試しの機能です。<b style="color:var(--fg)">静かな場所ほどよく撮れます</b>。混んだ練習場では、うまく撮れないことがあります（そのときはボタンで撮ってください）。</div>
     <div class="row"><div class="lb">検知感度</div><input type="range" id="rSens" min="1" max="10" step="1"><div class="val" id="vSens"></div></div>
     <div class="row"><div class="lb">判定方法</div><div class="seg" id="segTrig">
       <button data-v="sound">打球音</button><button data-v="both">動き＋音（おすすめ）</button><button data-v="motion">動きのみ</button>
