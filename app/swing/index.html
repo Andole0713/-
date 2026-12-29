@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v56</div>
+      <div id="hVer">v57</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -1586,8 +1586,13 @@ function pr(r){return new Promise(function(res,rej){r.onsuccess=function(){res(r
 function addClip(c){
   if(useMem){mem.unshift(c);trimMem();return Promise.resolve()}
   return store('readwrite').then(function(s){return pr(s.add(c))}).then(trimDB)
-    .catch(function(){useMem=true;mem.unshift(c);trimMem()});
+    .catch(function(e){
+      if(isQuota(e))toast('スマホの空き容量が足りないため、撮った動画を保存できません。写真や動画を整理してから、もう一度お試しください（この動画は、ページを閉じるまでは見られます）');
+      useMem=true;mem.unshift(c);trimMem();
+    });
 }
+/* the phone is out of space (C9) */
+function isQuota(e){return !!e&&(e.name==='QuotaExceededError'||e.name==='NS_ERROR_DOM_QUOTA_REACHED'||/quota/i.test(e.message||''))}
 function listClips(){
   if(useMem)return Promise.resolve(mem.slice());
   return store('readonly').then(function(s){return pr(s.getAll())})
@@ -1946,15 +1951,15 @@ function showCamError(e){
     m='このページは埋め込み枠（iframe）の中で表示されているため、ブラウザがカメラをブロックしています。許可ダイアログも表示されません。';
     sub='下のボタンで別タブに開き直すか、HTMLファイルを静的ホスティングに置いて、そのURLから直接開いてください。';
   }else if(name==='NotAllowedError'){
-    m='カメラの使用が許可されませんでした。';
-    sub='ブラウザのサイト設定でこのページのカメラを「許可」に変えてから、ページを再読み込みしてください。';
+    m='カメラが使えません。スマホの設定で、カメラをオンにしてください。';
+    sub='iPhone：「設定」→「Safari」→「カメラ」→「許可」（ホーム画面から開いた場合も同じ）。Android：Chrome の右上「︙」→「設定」→「サイトの設定」→「カメラ」→ このサイトを「許可」。そのあと、このページを開き直してください。';
   }else if(name==='NotFoundError'||name==='OverconstrainedError'){
     m='使用できるカメラが見つかりませんでした。';
     sub='他のアプリがカメラを使用していないか確認してください。';
   }else if(name==='NotReadableError'){
     m='カメラを起動できませんでした（他のアプリが使用中の可能性があります）。';
   }else{
-    m=(e&&e.message)||'カメラを起動できませんでした。';
+    m=(e&&e.message&&/[\u3040-\u30ff\u3400-\u9fff]/.test(e.message))?e.message:'カメラを起動できませんでした。ページを開き直して、もう一度お試しください。';
   }
   g.textContent='';
   var p=document.createElement('div');p.textContent=m;g.appendChild(p);
@@ -2411,8 +2416,8 @@ function handoffToCoach(blob,name,note,edited){
   }).then(function(){
     setTimeout(function(){location.href='../#/submit/swingframe'},500);
     return 'coach';
-  }).catch(function(){
-    toast('動画を渡せませんでした。カメラロールに保存してから送ってください');
+  }).catch(function(e){
+    toast(isQuota(e)?'スマホの空き容量が足りないため、動画を渡せません。写真や動画を整理してから、もう一度お試しください':'動画を渡せませんでした。カメラロールに保存してから送ってください');
     return 'fail';
   });
 }
