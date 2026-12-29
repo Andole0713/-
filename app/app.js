@@ -405,13 +405,23 @@ async function coachVideoUrl(l) {
   const { data } = await sb.storage.from(LESSON_VIDEO_BUCKET).createSignedUrl(l.coach_video_path, 3600);
   return data?.signedUrl || '';
 }
-const coachVideoTag = (url) => `<video class="swing-video coach-video" src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>`;
+// 動画を読み込めなかったとき（D1・H2）
+const VIDEO_FAIL = '<p class="video-fail muted small">動画を読み込めませんでした。<button type="button" class="btn-sm btn-sub" data-action="retry-render">もう一度読み込む</button><br>続くときは、電波のよいところでお試しください。</p>';
+// 再生の途中で読み込めなくなった動画にも、同じ案内を出す
+document.addEventListener('error', (e) => {
+  const v = e.target;
+  if (!(v instanceof HTMLVideoElement) || !v.matches('.swing-video') || v.nextElementSibling?.classList.contains('video-fail')) return;
+  if (!v.currentSrc && !v.getAttribute('src')) return;
+  v.insertAdjacentHTML('afterend', VIDEO_FAIL);
+}, true);
+const coachVideoTag = (url) => `<video class="swing-video coach-video" src="${esc(url)}#t=0.1" controls playsinline preload="metadata"></video>
+  <p class="sound-hint muted small">🔈 音が出ないときは、スマホの消音（マナーモード）を切って、音量を上げてください。</p>`;
 
 function swingVideo(sub, urls, { tools = false, preload = 'metadata' } = {}) {
   if (!sub) return '';
   if (sub.video_deleted_at) return `<p class="muted small">保存期間（${RETENTION_LABEL}）を過ぎたため、動画は削除されました。</p>`;
   const url = urls[sub.video_path];
-  if (!url) return '<p class="muted small">動画を読み込めませんでした。ページを再読み込みしてください。</p>';
+  if (!url) return VIDEO_FAIL;
   // 「#t=0.1」を付けると、再生前でも最初の場面が表示される（真っ黒な四角にしない）
   const video = `<video class="swing-video" src="${esc(url)}#t=0.1" controls playsinline preload="${preload}"></video>`;
   return tools ? `<div class="vid-wrap">${video}${videoTools()}</div>` : video;
@@ -454,7 +464,7 @@ function drillMedia(d, urls) {
     if (d.video_path) {
       const url = urls[d.video_path];
       return url ? `<video class="swing-video" src="${esc(url)}#t=0.1" controls playsinline preload="${preload}"></video>`
-        : '<p class="muted small">動画を読み込めませんでした。ページを再読み込みしてください。</p>';
+        : VIDEO_FAIL;
     }
     return d.video_url ? videoEmbed(d.video_url) : '';
   };
@@ -764,7 +774,10 @@ async function loadCredits(memberId, { self = false } = {}) {
 function creditSummary(rows) {
   const t = today();
   const live = (rows || []).filter((c) => !c.used_at && c.expires_on >= t);
-  return { video: live.filter((c) => c.kind === 'video'), meeting: live.filter((c) => c.kind === 'meeting'), live };
+  // 使わないまま、この30日以内に期限が切れた回数（ホームで1回だけ知らせる）
+  const since = isoDaysFrom(-30).slice(0, 10);
+  const expired = (rows || []).filter((c) => !c.used_at && c.expires_on < t && c.expires_on >= since);
+  return { video: live.filter((c) => c.kind === 'video'), meeting: live.filter((c) => c.kind === 'meeting'), live, expired };
 }
 // 「4/30まで 2回・5/31まで 1回」のように期限ごとにまとめる
 function expiryText(list) {
@@ -822,9 +835,14 @@ function header(title, back) {
   return `<div class="top cat-${cat}">
     <div class="row">${back ? `<a class="back" href="#/${back}" aria-label="戻る">‹</a>` : ''}
       <div><div class="brand">${esc(title)}</div><div class="muted top-cat">${/^#\/admin\/(stats|report)/.test(location.hash) ? 'Statistics' : CAT_LABEL[cat]}</div></div></div>
-    <div class="top-right">${shootButton()}
+    <div class="top-right">${helpButton()}${shootButton()}
       <a href="../" aria-label="${esc(SCHOOL_NAME)} トップページへ"><img class="top-logo" src="../assets/logo-mark.png" width="200" height="170" alt="${esc(SCHOOL_NAME)}"></a></div>
   </div>`;
+}
+// どの画面からでも「はじめての方へ・用語集」を開ける「？」（会員の画面だけ。A9）
+function helpButton() {
+  if (!state.profile || state.profile.role === 'admin' || /^#\/help/.test(location.hash)) return '';
+  return '<a class="top-help" href="#/help" aria-label="使い方・用語集を見る">？</a>';
 }
 // どの画面からでも、すぐにスイング撮影へ（動画を送らず撮影だけでもOK）。会員の画面だけに出す
 function shootButton() {
@@ -1003,7 +1021,7 @@ function authErrorJa(e) {
 }
 const authFail = (e) => new Error(authErrorJa(e));
 // 確認メールの送り直し（登録のあと・確認がまだのままログインしたとき）
-const resendBox = () => (state.resendEmail ? `<div class="auth-resend"><p class="small muted">メールが届かないときは、迷惑メールフォルダもご確認ください。それでも見つからなければ、送り直せます。</p>
+const resendBox = () => (state.resendEmail ? `<div class="auth-resend"><p class="small muted">メールが届かないときは、迷惑メールフォルダもご確認ください。受信の設定で、オルタイムゴルフからのメールを受け取れるようにしてください。それでも見つからなければ、送り直せます。</p>
   <button type="button" class="btn btn-sm btn-sub" data-action="auth-resend">確認メールを送り直す</button></div>` : '');
 
 function viewAuth() {
@@ -1319,8 +1337,16 @@ function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, n
   if (latest && !latest.read_at) return card('✉', '新しいレッスンが届いています', `「${esc(latest.title)}」`, `#/lesson/${latest.id}`, '見る', 'lesson');
   if (rmNow && !rmNow.seen_at) return card('🎯', '今月のドリルが公開されました', esc(rmNow.theme || rmNow.drills?.title || ''), '#/drills', '見る', 'drill');
   if (meetSoon) return preTodo
-    ? card('📝', `ミーティングは ${esc(fmtShort(meetAt))} からです`, '事前アンケート（3分）に答えておくと、ミーティングがスムーズです', `#/meeting-pre/${nextMeet.id}`, '答える', 'meeting')
-    : card('◷', `ミーティングは ${esc(fmtShort(meetAt))} からです`, '聞きたいことをメモしておくとスムーズです', '', '', 'meeting');
+    ? card('📝', `ミーティングは ${esc(fmtShort(meetAt))} からです`, '事前アンケート（3分）に答えておくと、ミーティングがスムーズです。「ミーティングに参加する」ボタンは、開始の5分前に出ます', `#/meeting-pre/${nextMeet.id}`, '答える', 'meeting')
+    : card('◷', `ミーティングは ${esc(fmtShort(meetAt))} からです`, '「ミーティングに参加する」ボタンは、開始の5分前にここに出ます。聞きたいことをメモしておくとスムーズです', '', '', 'meeting');
+  // 先月までに期限が切れた回数（ホームに1回だけ知らせる）。F2
+  const gone = (cr?.expired || []);
+  const goneKey = `atg-expired-seen:${p.id}:${monthKey()}`;
+  if (gone.length && !local.get(goneKey)) {
+    local.set(goneKey, '1');
+    const last = gone.reduce((a, c) => (c.expires_on > a ? c.expires_on : a), '');
+    return card('⌛', `${esc(fmtMD(last))}で期限が切れた回数が${gone.length}回ありました`, '回数は、付与された月の翌々月末まで使えます。期限が近い回数は、ホームでお知らせします', '#/submit', '撮影・提出へ', 'video');
+  }
   if (soon.length) {
     // 何の回数か（動画・ミーティング）を分けて伝える。動画が残っていれば撮影へ、ミーティングだけなら予約の画面へ
     const sv = soon.filter((c) => c.kind === 'video'); const sm = soon.filter((c) => c.kind === 'meeting');
@@ -1615,7 +1641,7 @@ async function recordPractice(item, day, on, fromShot = false) {
     if (on) checkNewBadges('drill');
     render();
     return true;
-  } catch (e) { toast('記録できませんでした', true); return false; }
+  } catch (e) { toast('記録できませんでした。電波のよいところで、もう一度お試しください。', true); return false; }
 }
 
 // 今日のゴルフ用語：ホームに毎日1つ。「わかった！」を押した日を記録し、連続日数とバッジに使う
@@ -2376,6 +2402,10 @@ document.addEventListener('change', (ev) => {
 });
 
 // 動画を送る：1画面ずつ順番に進む（動画 → クラブ → 撮影方向 → お悩み → 確認・送信）
+// 送信の途中で止まった動画があるか（再開できる送信の記録が、この端末に残っている）。C5
+function tusLeftover() {
+  try { return Object.keys(localStorage).some((k) => k.startsWith('tus::')); } catch { return false; }
+}
 const WIZ_STEPS = ['動画を選ぶ', 'クラブを選ぶ', '撮影方向を選ぶ', 'お悩み・質問', '確認して送る'];
 function submitWizard(myClubs, videoLeft = null) {
   const h = state.handoff;
@@ -2402,6 +2432,8 @@ function submitWizard(myClubs, videoLeft = null) {
       <label class="wiz-big" for="video"><span class="wb-ic">🎞</span>
         <span><b>${h ? 'ほかの動画を選ぶ' : '動画を選ぶ・撮影する'}</b><small>スマホのカメラロールから選ぶか、その場で撮影できます</small></span></label>
       <a class="wiz-sf" href="${SWINGFRAME_URL}">SwingFrame で撮影する ›</a>
+      <button type="button" class="link wiz-guide" data-action="shoot-guide">撮り方の見本を見る</button>
+      ${tusLeftover() ? '<p class="notice small">送信の途中で止まった動画があります。同じ動画をもう一度選んで送ると、続きから送ります。</p>' : ''}
     </section>
 
     <section class="wiz-step" data-step="2" hidden>
@@ -2470,6 +2502,51 @@ function openWizard() {
   document.body.classList.add('wiz-open');
   wizGo(1);
 }
+// 動画を選んだときの確かめ（docs/案内文の一覧.md の C2・C3・C11）
+const VIDEO_MAX_SEC = 50; // 送れる動画の長さの上限（秒）
+// 動画の長さ（秒）。読めない形式のときは null（そのときは確かめずに進める）
+function videoDuration(file) {
+  return new Promise((res) => {
+    const v = document.createElement('video'); const url = URL.createObjectURL(file); let done = false;
+    const end = (d) => { if (done) return; done = true; URL.revokeObjectURL(url); res(d); };
+    v.preload = 'metadata'; v.muted = true;
+    v.onloadedmetadata = () => end(Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null);
+    v.onerror = () => end(null);
+    setTimeout(() => end(null), 5000);
+    v.src = url;
+  });
+}
+const videoKey = (file) => `${file.name}|${file.size}|${file.lastModified}`;
+async function checkChosenVideo(file) {
+  if (file.type && !file.type.startsWith('video/')) { toast('選んだファイルは動画ではないようです。スイングの動画を選んでください。', true); return false; }
+  const sec = await videoDuration(file);
+  if (sec && sec > VIDEO_MAX_SEC + 0.5) {
+    await confirmDialog({
+      title: `動画が${Math.round(sec)}秒あります`,
+      body: `<p>スイングの前後を切って、<b>${VIDEO_MAX_SEC}秒以内</b>にしてからお送りください。</p>
+        <p class="small"><b>iPhone</b>：「写真」で動画を開く →「編集」→ 下の帯の左右の端を動かして、スイングの前後を切る →「完了」</p>
+        <p class="small"><b>Android</b>：「フォト」や「ギャラリー」で動画を開く →「編集」→ 長さを調整して保存</p>
+        <p class="small muted">SwingFrame で撮ると、スイングの前後だけが自動で残ります。</p>`,
+      ok: 'わかった', cancel: '閉じる',
+    });
+    return false;
+  }
+  if (local.get('atg-last-sent') === videoKey(file)) {
+    return confirmDialog({ title: 'さっき送った動画と同じようです', body: '<p>このまま、もう一度送りますか？</p>', ok: 'このまま送る', cancel: '選び直す' });
+  }
+  return true;
+}
+// 撮り方の見本（C10）
+async function showShootGuide() {
+  await confirmDialog({
+    title: '撮り方の見本',
+    body: `<div class="shoot-guide"><figure><img src="img/guide-front.jpg" alt="正面から撮った見本"><figcaption><b>正面から</b>体の前（おなか側）から。体全体とクラブが入るように</figcaption></figure>
+      <figure><img src="img/guide-dtl.jpg" alt="後方から撮った見本"><figcaption><b>後方から</b>打つ方向の真後ろから。手の高さくらいにスマホを置く</figcaption></figure></div>
+      <ul class="small"><li>スマホは縦向きで、動かないように置く</li><li>頭の上から足元まで、クラブも入るように</li><li>動画の長さは${VIDEO_MAX_SEC}秒まで（スイングの前後を切ると送りやすい）</li></ul>`,
+    ok: 'わかった', cancel: '閉じる',
+  });
+}
+
 // 選んだ動画を、クラブを選ぶ画面の上に小さく表示する
 function wizShowChosen(file) {
   const box = document.getElementById('wiz-chosen');
@@ -3027,6 +3104,11 @@ function viewAccount() {
       <b>文字の大きさ</b> <span class="muted small">（この端末だけに反映）</span>
       <div class="fs-seg" role="group" aria-label="文字の大きさ">${FONT_SIZES.map(([k, label]) => `<button type="button" data-action="font-size" data-size="${k}" aria-pressed="${document.documentElement.dataset.fs === k}" class="${document.documentElement.dataset.fs === k ? 'on' : ''}">${label}</button>`).join('')}</div>
     </div>
+    <div class="card">
+      <b>文字の大きさ</b> <span class="muted small">（この端末だけに反映）</span>
+      <label class="switch"><input type="checkbox" name="text_toggle"${local.get('atg-text') === 'big' ? ' checked' : ''}>
+        <span>文字を大きめにする</span></label>
+    </div>
     ${admin ? '' : `<div class="card">
       <b>効果音</b> <span class="muted small">（この端末だけに反映）</span>
       <label class="switch"><input type="checkbox" name="sound_toggle"${soundOn() ? ' checked' : ''}>
@@ -3251,7 +3333,7 @@ async function openPracticeCalendar() {
       }
       changed = true;
     } catch (err) {
-      toast(d < addDays(today(), -1) ? '過去の日の記録は、データベースの設定のあとで使えるようになります' : '記録できませんでした', true);
+      toast(d < addDays(today(), -1) ? '過去の日の記録は、データベースの設定のあとで使えるようになります' : '記録できませんでした。電波のよいところで、もう一度お試しください。', true);
     }
     draw();
   });
@@ -3753,6 +3835,8 @@ const joinNow = (m) => {
       ${url ? '' : `<small>参加のリンクがまだ表示されていません。お手数ですが、<a href="#/concierge">コンシェルジュサポート</a>かお電話（<a href="tel:${esc(CONTACT.tel)}">${esc(CONTACT.telDisplay)}</a>）でお知らせください。</small>`}</span>
     ${url ? `<a class="btn btn-gold btn-block join-go join-big" href="${esc(url)}" target="_blank" rel="noopener">▶ ミーティングに参加する</a>` : ''}
     ${m.join_info ? `<p class="pre small join-info">${esc(m.join_info)}</p>` : ''}
+    ${Date.now() >= new Date(m.scheduled_at).getTime() + 5 * 60000 ? '<p class="small join-late">コーチの入室が遅れているときは、少しお待ちいただくか、LINEでお知らせください。</p>' : ''}
+    <p class="small muted join-app">Zoomのアプリが入っていないときは、先にインストールしてください（iPhone は App Store、Android は Google Play）。</p>
     ${zoomHelpLink()}</div>`;
 };
 const joinBox = (m) => `<div class="join-box"><div class="join-h">${icon('video')}<b>${meetRange(m)} のミーティング</b><small>${m.duration_min || MEET_MIN}分</small></div>
@@ -5543,6 +5627,7 @@ async function viewBook() {
       <li>予約は開始の3時間前まで。キャンセルは8時間前まで（それより後は回数を使います）</li>
       <li>毎月20日から、翌月末までの分を予約できます</li>
       <li>予約すると、ミーティングの回数を1回使います</li>
+      <li>予約が表示されないときは、アプリを一度閉じて、開き直してください。それでも出ないときは、<a href="#/concierge">コンシェルジュサポート</a>へお知らせください</li>
     </ul>
   </div>` + nav;
 }
@@ -6983,7 +7068,7 @@ const actions = {
       card.querySelectorAll('[data-action="rate-lesson"]').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
       card.querySelector('.rate-comment').hidden = false;
       toast('評価を送りました。ありがとうございます！');
-    } catch (e) { toast('送れませんでした', true); }
+    } catch (e) { toast('送れませんでした。電波のよいところで、もう一度お試しください。（入力した文は残っています）', true); }
     card.querySelectorAll('[data-action="rate-lesson"]').forEach((b) => { b.disabled = false; });
   },
   'exit-add': async (el) => {
@@ -7000,7 +7085,7 @@ const actions = {
     try {
       await must(sb.from('exit_reasons').insert({ member_id: el.dataset.member, reasons, comment: v.comment.trim(), source: 'staff' }));
       toast('記録しました'); render();
-    } catch (e) { toast(e.message || '記録できませんでした', true); }
+    } catch (e) { toast(e.message || '保存できませんでした。電波のよいところで、もう一度お試しください。（入力した文は残っています）', true); }
   },
   'hide-firststeps': async (el) => {
     if (!await confirmDialog({ title: '「はじめの一歩」を閉じますか？', body: '<p>閉じると、もう表示されません。使い方は「メニュー」→「使い方ガイド」でいつでも見られます。</p>', ok: '閉じる' })) return;
@@ -7048,6 +7133,7 @@ const actions = {
   },
   reload: () => location.reload(),
   'retry-render': () => { showSlow(false); render(); },
+  'shoot-guide': () => showShootGuide(),
   'app-update': () => location.reload(),
   logout: async () => { await signOutHere(); toLogin(); },
   'plan-detail': (el) => showPlanDetail(PLANS.find((p) => p.id === el.dataset.plan)),
@@ -7338,7 +7424,11 @@ const actions = {
     render();
   },
   'wiz-open': () => openWizard(),
-  'wiz-close': () => { document.getElementById('wiz')?.classList.add('hidden'); document.body.classList.remove('wiz-open'); },
+  'wiz-close': async () => {
+    const q = document.querySelector('#wiz textarea[name="question"]');
+    if (q && q.value.trim() && q.value !== q.defaultValue && !(await confirmDialog({ title: '書きかけの文があります', body: '<p>閉じると、書いたお悩み・質問は消えます。閉じますか？</p>', ok: '閉じる', cancel: '書き続ける' }))) return;
+    document.getElementById('wiz')?.classList.add('hidden'); document.body.classList.remove('wiz-open');
+  },
   'wiz-back': () => { const w = document.getElementById('wiz'); wizGo(Math.max(1, Number(w.dataset.step) - 1)); },
   'wiz-goto': (el) => wizGo(Number(el.dataset.step)),
   'wiz-next': () => { const w = document.getElementById('wiz'); wizGo(Number(w.dataset.step) + 1); },
@@ -7562,7 +7652,7 @@ const actions = {
       el.classList.toggle('btn-gold', !on); el.classList.toggle('btn-sub', on);
       if (on) { haptic(20); playChime(); toast('ナイス練習！記録しました⛳'); checkNewBadges('drill'); }
       else { toast('今日の練習の記録を取り消しました'); render(); }
-    } catch (e) { toast('記録できませんでした', true); }
+    } catch (e) { toast('保存できませんでした。電波のよいところで、もう一度お試しください。（入力した文は残っています）', true); }
     el.disabled = false;
   },
   'rm-move': (el) => {
@@ -8058,7 +8148,7 @@ const forms = {
   reset: async (f) => {
     const { error } = await sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + location.pathname });
     if (error) throw authFail(error);
-    state.authMessage = '再設定メールを送りました。メール内のリンクを開いてください。';
+    state.authMessage = '再設定メールを送りました。メール内のリンクを開いてください。届かないときは、迷惑メールフォルダをご確認ください。受信の設定で、オルタイムゴルフからのメールを受け取れるようにしてください。';
     render();
   },
   'new-password': async (f) => {
@@ -8180,6 +8270,7 @@ const forms = {
       window.removeEventListener('beforeunload', leaveGuard);
     }
     if (h && !f.video.files[0]) await clearHandoff();
+    if (f.video.files[0]) local.set('atg-last-sent', videoKey(f.video.files[0])); // 同じ動画を続けて送りそうなときに確かめる（C11）
     local.set('atg-last-club', f.club.value); local.set('atg-last-angle', f.angle.value); // 次回も同じものを最初から選んでおく
     document.body.classList.remove('wiz-open');
     playCupIn();
@@ -8664,6 +8755,11 @@ document.addEventListener('change', (ev) => {
   if (ev.target.matches('[data-report-month]')) { if (ev.target.value) go(`admin/report/${ev.target.value}`); return; }
   if (ev.target.matches('[data-member-sort]')) { state.memberSort = ev.target.value; applyMemberFilter(); return; }
   if (ev.target.name === 'member_id' && ev.target.closest('.modal')) { refreshPayType(ev.target.closest('.modal')); return; }
+  if (ev.target.name === 'text_toggle') {
+    local.set('atg-text', ev.target.checked ? 'big' : 'normal'); applyTextSize();
+    toast(ev.target.checked ? '文字を大きめにしました' : '文字を標準の大きさにしました');
+    return;
+  }
   if (ev.target.name === 'vib_toggle') {
     local.set('atg-vib', ev.target.checked ? 'on' : 'off');
     if (ev.target.checked) haptic(30);
@@ -8709,9 +8805,13 @@ document.addEventListener('change', (ev) => {
   if (ev.target.id !== 'video') return;
   const file = ev.target.files[0];
   if (!file) return;
-  const f = ev.target.form; if (f?.use_handoff) f.use_handoff.value = '';
-  wizShowChosen(file);
-  wizGo(2);
+  const input = ev.target;
+  checkChosenVideo(file).then((ok) => {
+    if (!ok) { input.value = ''; return; }
+    const f = input.form; if (f?.use_handoff) f.use_handoff.value = '';
+    wizShowChosen(file);
+    wizGo(2);
+  });
 });
 
 window.addEventListener('hashchange', render);
@@ -8773,6 +8873,38 @@ async function checkVersion() {
 }
 checkVersion();
 setInterval(checkVersion, 30 * 60 * 1000);
+
+// 書きかけの文があるまま、ほかの画面へ移ろうとしたら確かめる（G3）
+// レッスンの作成（自動で書きかけを保存する画面）は除く
+function textDirty() {
+  return [...$app.querySelectorAll('textarea, input[type="text"], input:not([type])')].some((e) => (
+    !e.closest('form[data-form="lesson"], .wiz.hidden, [data-no-leave-guard]') && e.value.trim() && e.value !== e.defaultValue));
+}
+document.addEventListener('click', async (ev) => {
+  const a = ev.target.closest?.('a[href^="#"]');
+  if (!a || ev.defaultPrevented || a.closest('.modal-backdrop')) return;
+  const href = a.getAttribute('href');
+  if (href === location.hash || !textDirty()) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+  if (await confirmDialog({ title: '書きかけの文があります', body: '<p>このまま離れると、書いた文は消えます。離れますか？</p>', ok: '離れる', cancel: '書き続ける' })) location.hash = href;
+}, true);
+window.addEventListener('beforeunload', (e) => { if (textDirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+// 文字数に上限がある欄：残りが少なくなったら「あと〇文字」を出す（G2）
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (!(t instanceof HTMLTextAreaElement) || !t.maxLength || t.maxLength < 1) return;
+  const left = t.maxLength - t.value.length;
+  let el = t.nextElementSibling?.classList.contains('char-left') ? t.nextElementSibling : null;
+  if (left > Math.min(100, t.maxLength * 0.2)) { el?.remove(); return; }
+  if (!el) { el = document.createElement('p'); el.className = 'char-left small'; el.setAttribute('aria-live', 'polite'); t.insertAdjacentElement('afterend', el); }
+  el.textContent = left > 0 ? `あと${left}文字` : `上限（${t.maxLength}文字）に達しました`;
+  el.classList.toggle('over', left <= 0);
+});
+
+// 文字の大きさ（この端末だけ。アカウントの設定で切り替える）。G7
+const applyTextSize = () => document.documentElement.classList.toggle('text-big', local.get('atg-text') === 'big');
+applyTextSize();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // 決済完了後：Webhook で契約状態が反映されるまで少し待つ
@@ -8786,7 +8918,7 @@ async function waitForCheckout() {
     } catch (e) { console.warn('契約状態を確認できませんでした', e); }
     await new Promise((r) => setTimeout(r, 2000));
   }
-  toast('決済の反映に時間がかかっています。しばらくしてから再読み込みしてください。', true);
+  toast('決済の反映に時間がかかっています（ふつうは数分で反映されます）。しばらくしてから再読み込みしてください。', true);
 }
 
 // ---------- オープニング動画（ダブルタップでスキップ） ----------

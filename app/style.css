@@ -2965,3 +2965,20 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .app-banner button{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.12);color:inherit;font:inherit;font-weight:700;cursor:pointer}
 /* 処理中のボタン */
 button.is-busy{opacity:.7;cursor:progress}
+
+/* 困ったときの案内（②③） */
+.wiz-guide{display:block;margin:10px auto 0;font-size:14px}
+.shoot-guide{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+.shoot-guide figure{margin:0}.shoot-guide img{width:100%;border-radius:8px;display:block}
+.shoot-guide figcaption{font-size:12.5px;line-height:1.5;margin-top:4px}.shoot-guide figcaption b{display:block}
+.video-fail{margin:8px 0;line-height:1.7}.video-fail .btn-sm{margin-left:6px}
+.sound-hint{margin:6px 0 0}
+.join-late{margin:8px 0 0;color:var(--gold-2)}
+.join-app{margin:6px 0 0}
+.char-left{margin:4px 0 0;text-align:right;color:var(--muted,#8a968e)}
+.char-left.over{color:#e06a4f;font-weight:700}
+.top-help{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.35);color:inherit;text-decoration:none;font-weight:700;margin-right:6px;flex:none}
+/* 入れていない必ずの欄（送ろうとしたあとに赤く囲む） */
+input:user-invalid,textarea:user-invalid,select:user-invalid{outline:2px solid #e06a4f;outline-offset:1px}
+/* 文字を大きめにする（アカウントの設定） */
+html.text-big .app{zoom:1.12}
