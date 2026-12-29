@@ -8675,6 +8675,34 @@ document.addEventListener('change', (ev) => {
 
 window.addEventListener('hashchange', render);
 
+// アプリに戻ってきたとき（Zoom・メールから戻った・しばらく閉じていた）は、自動で最新の内容にする
+// 入力の途中・動画を送っている途中・ダイアログや録画の画面を開いているときは、消さないように描き直さない
+const REFRESH_AFTER_MS = 30000; // 30秒以上ほかのアプリにいたとき
+let hiddenAt = 0;
+function formDirty() {
+  return [...$app.querySelectorAll('input, textarea, select')].some((e) => (
+    /checkbox|radio/.test(e.type) ? e.checked !== e.defaultChecked
+      : e.tagName === 'SELECT' ? [...e.options].some((o) => o.selected !== o.defaultSelected)
+        : e.type !== 'file' ? e.value !== e.defaultValue : e.files?.length > 0));
+}
+function refreshIfSafe() {
+  if (!state.session || state.recovery) return;
+  if (document.querySelector('.modal-backdrop, .rec, .ved')) return;
+  if (document.body.classList.contains('wiz-open') || document.body.classList.contains('rec-open')) return;
+  if (document.getElementById('upload-progress') && !document.getElementById('upload-progress').classList.contains('hidden')) return;
+  if (document.activeElement?.matches?.('input, textarea, select, [contenteditable]')) return;
+  if (formDirty()) return;
+  badgeAt = 0; // メニューの件数も読み直す
+  render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+  if (away >= REFRESH_AFTER_MS) refreshIfSafe();
+});
+// iPhone の Safari は、戻るボタンやアプリの切り替えで、前の画面をそのまま出すことがある
+window.addEventListener('pageshow', (e) => { if (e.persisted) refreshIfSafe(); });
+
 // 決済完了後：Webhook で契約状態が反映されるまで少し待つ
 async function waitForCheckout() {
   $app.innerHTML = '<div class="loading">決済を確認しています…</div>';
