@@ -2956,3 +2956,12 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .rec-burn-note{font-size:13px;color:#aeb7ab;margin:0}
 .rec-burn button{min-height:44px;padding:0 20px;border-radius:999px}
 @media (max-width:800px){.rec-rv-main{flex-direction:column;align-items:center}.rec-subs{max-width:100%;width:100%;max-height:none}.rec-rv-vid .rec-out{max-height:45vh}.rec-subchk small{display:none}}
+
+/* 画面の上に出す帯（オフライン・読み込みが遅い・新しいバージョン） */
+.app-banner{position:fixed;left:0;right:0;top:0;z-index:9000;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 12px;padding:calc(env(safe-area-inset-top,0px) + 8px) 16px 8px;background:#2b2a1f;color:#fff6dc;font-size:14px;line-height:1.5;box-shadow:0 2px 10px rgba(0,0,0,.25);text-align:center}
+#net-banner{background:#5a2a1c;color:#ffe9e0}
+#update-banner{background:#17482f;color:#eaf6ee}
+.app-banner + .app-banner{top:auto;bottom:0;padding:8px 16px calc(env(safe-area-inset-bottom,0px) + 8px)}
+.app-banner button{min-height:36px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.12);color:inherit;font:inherit;font-weight:700;cursor:pointer}
+/* 処理中のボタン */
+button.is-busy{opacity:.7;cursor:progress}

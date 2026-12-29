@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # アプリの「新しいバージョンがあります」の案内に使う（更新するたびに中身が変わる）
+      - run: echo "${GITHUB_SHA}" > app/version.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
