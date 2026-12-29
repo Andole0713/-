@@ -718,7 +718,7 @@ function themeOfMonth(p, rmNow) {
   return manual ? p.theme : (rmNow?.theme || '');
 }
 // ---------- 権利（動画・ミーティングの回数）----------
-// 毎月プランごとの回数が付与され、付与された月の翌月末まで使える（1か月だけ持ち越し）。使うときは期限が近いものから
+// 毎月プランごとの回数が付与され、付与された月の翌々月末まで使える（2か月持ち越し）。使うときは期限が近いものから
 const planCredits = (planId) => (planOf(planId)?.credits ? (state.quotas?.[planId] || planOf(planId).credits) : null);
 const hasMeetingPlan = (planId) => (planCredits(planId)?.meeting || 0) > 0;
 // 権利の一覧を読み込む（自分の分は、今月の分をまだ受け取っていなければ先に受け取る）。設定前（表がない）なら null
@@ -1187,7 +1187,7 @@ function viewPlans() {
         <li><b>初回カウンセリング</b><span>Zoomで20分。担当のコーチが今の悩みと目標を聞いて、目標と上達の計画を決めます（月額のプランは無料）。</span></li>
         <li><b>毎月の動画の添削</b><span>スイング動画を送ると、コーチが線と声で解説します。ミーティングで進み具合を確かめ、計画に沿ってドリルが届きます。</span></li>
       </ol>
-      <p class="small muted" style="margin:6px 0 0">ミーティングは毎時55分から20分（例：18:55〜19:15）。使わなかった回数は、翌月末まで持ち越せます。</p>
+      <p class="small muted" style="margin:6px 0 0">ミーティングは毎時55分から20分（例：18:55〜19:15）。使わなかった回数は、翌々月末まで持ち越せます。</p>
     </section>
     <section class="card plans-compare"><h2>プランのくらべ</h2>
       ${subs.length ? `<h3 class="pc-h">サブスクシステム <small>月額制個別指導プログラム</small></h3>${cmpTable(subs)}` : ''}
@@ -1472,7 +1472,7 @@ async function viewMemberHome() {
       <details class="support-more"><summary>回数・有効期限・予約のしかた</summary>
         ${cr && cr.live.length ? `<p class="small credit-exp">有効期限：${expiryText(cr.live)}（期限が近いものから使われます）</p>` : ''}
         ${exemptN ? `<p class="small quota-free-note">回数外の動画 ${exemptN}本（コーチ側で戻した分）は数えていません。</p>` : ''}
-        ${plan?.credits ? `<p class="muted small">毎月1日に、動画${plan.credits.video}回${plan.credits.meeting ? `・オンラインミーティング${plan.credits.meeting}回` : ''}の回数が付与されます。使わなかった分は翌月まで持ち越せます（付与された月の翌月末まで有効）${p.plan === 'YOUCAN' ? '。12か月目の分は13か月目の月末まで使えます' : ''}。</p>` : ''}
+        ${plan?.credits ? `<p class="muted small">毎月1日に、動画${plan.credits.video}回${plan.credits.meeting ? `・オンラインミーティング${plan.credits.meeting}回` : ''}の回数が付与されます。使わなかった分は翌々月まで持ち越せます（付与された月の翌々月末まで有効）${p.plan === 'YOUCAN' ? '。12か月目の分は14か月目の月末まで使えます' : ''}。</p>` : ''}
         <p class="muted small">ミーティングのご予約は、上の「ミーティングを予約する」から（LINEの予約と同じhacomonoの画面です）。オンラインミーティングはZoomで20分、毎時55分に始まります（例：18:55〜19:15）。終わりの時刻もご確認ください。日時が決まると「次回のミーティング」に表示されます。</p>
         <p class="muted small">回数を使い切ったときは追加できます（ミーティング1回6,000円・動画添削1回5,500円）。ご希望は<a href="#/concierge">コンシェルジュサポート</a>へ。</p>
         <p class="small">${zoomHelpLink()}</p>
@@ -2396,6 +2396,7 @@ function submitWizard(myClubs, videoLeft = null) {
       <label class="wiz-dist" for="est_distance">このクラブの推定飛距離 <span class="muted small">（だいたいで大丈夫です・書かなくても送れます）</span>
         <span><input id="est_distance" name="est_distance" type="number" inputmode="numeric" min="10" max="400" placeholder="例：150"> ヤード</span></label>
       <textarea id="question" name="question" rows="6" maxlength="2000" placeholder="例：最近ドライバーが右に出ます。前回の課題はだいぶできるようになりました。">${esc(h?.note || '')}</textarea>
+      <p class="voice-hint small muted">🎙 文字を打つのが大変なときは、キーボードの<b>マイクのボタン</b>を押して話すと、そのまま文字になります。</p>
       <button type="button" class="btn-block btn-cat cat-video" data-action="wiz-next">確認へ進む ›</button>
     </section>
 
@@ -4751,7 +4752,7 @@ async function viewMemberDetail(id, tab) {
       <input id="theme" name="theme" value="${esc(shown)}" maxlength="100" placeholder="例：アドレスと前傾角度を安定させる">
       <p class="muted small" style="margin:2px 0 0">${!rmCur ? 'ロードマップがないため、ここに書いたテーマがホームに出ます。' : 'ロードマップのテーマから書き換えた場合は、その月だけホームに出ます。月が変わると、自動でロードマップのテーマに戻ります。'}</p>`;
       })()}
-      <label for="access_until">利用期限 <span class="muted">（LINE・電話で申し込んだ会員用。カード決済の会員は空欄。12か月上達プログラムは13か月目の月末に）</span></label>
+      <label for="access_until">利用期限 <span class="muted">（LINE・電話で申し込んだ会員用。カード決済の会員は空欄。12か月上達プログラムは14か月目の月末に）</span></label>
       <input id="access_until" name="access_until" type="date" value="${esc(m.access_until || '')}">
       ${self ? '' : `<label for="role">権限</label><select id="role" name="role">
         <option value="member" ${m.role === 'member' ? 'selected' : ''}>会員</option>
@@ -7196,7 +7197,7 @@ const actions = {
     toast('支払い済みにしました'); render();
   },
   'credit-grant-month': async (el) => {
-    if (!(await confirmDialog({ title: '今月分の権利を付与しますか？', body: '<p>プランで決まった回数（動画・ミーティング）を今月分として付与します。有効期限は翌月末です。</p>', ok: '付与する' }))) return;
+    if (!(await confirmDialog({ title: '今月分の権利を付与しますか？', body: '<p>プランで決まった回数（動画・ミーティング）を今月分として付与します。有効期限は翌々月末です。</p>', ok: '付与する' }))) return;
     await must(sb.rpc('admin_grant_month', { p_member: el.dataset.member }));
     toast('今月分の権利を付与しました'); render();
   },
@@ -7204,7 +7205,7 @@ const actions = {
     const label = el.dataset.kind === 'video' ? '動画' : 'ミーティング';
     const v = await confirmDialog({
       title: `${label}の権利を1回追加`,
-      body: `<p>都度購入などで追加する分です。有効期限は翌月末です。</p>
+      body: `<p>都度購入などで追加する分です。有効期限は翌々月末です。</p>
         <div class="form modal-form"><label>メモ <span class="muted">（任意）</span></label><input name="note" maxlength="100" placeholder="例：10/12 LINEで追加購入・振込確認済み"></div>`,
       ok: '追加する',
     });
@@ -7216,7 +7217,7 @@ const actions = {
   'credit-gift': async (el) => {
     const v = await confirmDialog({
       title: '動画1回を無料で付与',
-      body: `<p><b>${esc(el.dataset.name)}</b>さんに、動画の添削の回数を1回、無料で付与します。有効期限は翌月末です。</p>
+      body: `<p><b>${esc(el.dataset.name)}</b>さんに、動画の添削の回数を1回、無料で付与します。有効期限は翌々月末です。</p>
         <div class="form modal-form"><label>理由</label>
           <select name="reason">${GIFT_REASONS.map(([l]) => `<option>${esc(l)}</option>`).join('')}</select>
           <label>くわしく <span class="muted">（任意・会員の権利の明細にも表示されます）</span></label>

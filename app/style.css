@@ -2926,3 +2926,6 @@ details.signup-intro[open] > summary{margin-bottom:6px}
 .sw-scenes>summary::after,.sw-more>summary::after{grid-column:2;grid-row:1 / span 2}
 .sw-scenes #sw-detail2 .sw-detail{border:1px solid var(--line)}
 .sw-map{aspect-ratio:1257/1290}
+
+/* 音声入力の案内（キーボードのマイク） */
+.voice-hint{margin:6px 0 10px;line-height:1.5}

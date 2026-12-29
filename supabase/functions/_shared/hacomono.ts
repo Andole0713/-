@@ -189,9 +189,10 @@ export function decideAccess(member: Pick<HMember, "status">, plans: HMemberPlan
     const row = byId.get(Number(p.plan_id))!;
     let accessUntil: string;
     if (row.months) {
-      // 期間のプラン（UCAN）：受講期限は「開始月から数えて 月数＋1 か月目の月末」（最後の月の分の動画を送れるように）
+      // 期間のプラン（UCAN）：受講期限は「開始月から数えて 月数＋2 か月目の月末」
+      // （回数は付与された月の翌々月末まで使えるので、最後の月の分を使い切れるように）
       const [y, m] = parts(p.start_date as string);
-      accessUntil = endOfMonth(y, m + row.months);
+      accessUntil = endOfMonth(y, m + row.months + 1);
     } else if (p.end_date) {
       // 月額のプランで終了日が決まっている（解約の手続き済み）：終了日まで
       accessUntil = p.end_date.slice(0, 10);
