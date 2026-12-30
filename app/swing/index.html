@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v61</div>
+      <div id="hVer">v62</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -856,6 +856,10 @@ var visSince=Date.now(),hiddenStop=false;
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='visible'){
     visSince=Date.now();lastFrameAt=Date.now();
+    /* after a call or an app switch: wake the sound up and restart a camera that ended (S8) */
+    try{if(actx&&actx.state!=='running')actx.resume()}catch(e){}
+    var vt=stream?stream.getVideoTracks()[0]:null;
+    if(started&&$('#camScreen').classList.contains('on')&&(!vt||vt.readyState==='ended'))startCam().then(function(){autoReset(false);warmUntil=Date.now()+1500}).catch(function(){});
     /* the screen lock is let go while the page is hidden; ask again */
     try{if(started&&navigator.wakeLock)navigator.wakeLock.request('screen').catch(function(){})}catch(e){}
   }else if(recording){
@@ -915,6 +919,7 @@ function tapRec(){
 }
 function beginRec(){
   if(!stream)return;
+  if(mr&&mr.state!=='inactive')return;   /* the previous take has not finished yet (S5) */
   var m=mime();
   if(m===null){toast('この環境は録画に対応していません');return}
 
@@ -970,6 +975,7 @@ function tick(){
   recRaf=requestAnimationFrame(tick);
 }
 function stopRec(){
+  coolUntil=Math.max(coolUntil,Date.now()+1500);
   if(!recording)return;
   recording=false;clearTimeout(recTimer);cancelAnimationFrame(recRaf);
   $('#rec').classList.remove('recording');
@@ -982,7 +988,7 @@ function onStop(){
   var wasAuto=autoRec,drop=discard,fz=frozenAt,hid=hiddenStop;
   autoRec=false;discard=false;frozenAt=0;hiddenStop=false;
   if(fz)recoverCam();
-  if(!chunks.length){chunks=[];toast('録画データがありません');autoReset(true);return}
+  if(!chunks.length){chunks=[];toast('録画データがありません');autoReset(true);if(fz)showCam();return}
   var type=(mr&&mr.mimeType)||'video/webm';
   var blob=new Blob(chunks,{type:type});chunks=[];
   if(drop){
@@ -991,11 +997,12 @@ function onStop(){
     return;
   }
   var clip={id:Date.now(),ts:new Date().toISOString(),blob:blob,guide:S.guide,
-            fps:fps,slot:slot,type:type,swing:swingT>0?swingT:null,btn:!wasAuto};
+            fps:fps,slot:slot,type:type,swing:swingT>=0?swingT:null,btn:!wasAuto};
   if(fz){
     if(wasAuto&&!(swingT>0&&swingT<fz)){
       toast('カメラの映像が止まったため、この録画は破棄しました。もう一度撮影してください');
       autoReset(true);
+      showCam();   /* the camera was stopped by recoverCam: start it again (S4) */
       return;
     }
     /* keep only the part with real movement */
@@ -1010,7 +1017,11 @@ function onStop(){
   /* after a freeze the camera has to restart, which happens on the way back
      from the review screen, so that case still goes there */
   var keepGoing=wasAuto&&S.auto!=='off'&&!fz;
-  flatMp4(blob).then(function(b){clip.blob=b;clip.type=b.type||clip.type;return addClip(clip)}).then(function(){
+  /* store the take as recorded first, then repair it: if the phone runs out of
+     memory while the whole file is read for the repair, the take is already saved (S12) */
+  addClip(clip).then(function(){return flatMp4(blob)}).then(function(b){
+    if(b&&b!==blob){clip.blob=b;clip.type=b.type||clip.type;return updateClip(clip)}
+  }).then(function(){
     if(hid)setTimeout(function(){toast('画面が消えたため、そこで録画を止めました（それまでの分は保存されています）')},600);
     if(!keepGoing){openReview(clip.id,'cam');return}
     autoTakes++;
@@ -1400,7 +1411,7 @@ var WORKLET='class P extends AudioWorkletProcessor{constructor(){super();this.pk
   'this.n+=ch.length;if(this.n>=960){this.port.postMessage([this.pk,this.att]);this.pk=0;this.att=0;this.n=0}}return true}}'+
   'registerProcessor("sf-peak",P);';
 var ATT_MIN=2.5;   /* a crack jumps well above the moment before it; a loud steady noise does not */
-var wNode=null,aPrev=0.01;
+var wNode=null,aPrev=0.01,aSrc=null,wLoaded=null;
 function startAudio(st){
   if(!st||!st.getAudioTracks||!st.getAudioTracks().length){anal=null;return}
   try{
@@ -1408,21 +1419,25 @@ function startAudio(st){
     if(!AC)return;
     if(!actx)actx=new AC();
     if(actx.state==='suspended')actx.resume();
-    var src=actx.createMediaStreamSource(st);
+    /* a camera restart replaces the whole sound path; the old one is taken apart (S7) */
+    if(aSrc){try{aSrc.disconnect()}catch(e){}aSrc=null}
+    if(wNode){try{wNode.port.onmessage=null;wNode.disconnect()}catch(e){}wNode=null}
+    var src=actx.createMediaStreamSource(st);aSrc=src;
     anal=actx.createAnalyser();
     anal.fftSize=1024;anal.smoothingTimeConstant=0;
     src.connect(anal);
     abuf=new Uint8Array(anal.fftSize);
-    if(wNode){try{wNode.disconnect()}catch(e){}wNode=null}
     if(actx.audioWorklet&&window.AudioWorkletNode){
-      var url=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));
-      actx.audioWorklet.addModule(url).then(function(){
+      var url=null;
+      if(!wLoaded){url=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));wLoaded=actx.audioWorklet.addModule(url)}
+      wLoaded.then(function(){
+        if(aSrc!==src)return;
         var n=new AudioWorkletNode(actx,'sf-peak');
         var mute=actx.createGain();mute.gain.value=0;
         src.connect(n);n.connect(mute);mute.connect(actx.destination);
         n.port.onmessage=function(e){onPeak(e.data[0],e.data[1])};
         wNode=n;
-      }).catch(function(){}).then(function(){URL.revokeObjectURL(url)});
+      }).catch(function(){wLoaded=null}).then(function(){if(url)URL.revokeObjectURL(url)});
     }
     if(!aTimer)aTimer=setInterval(audioTick,20);
   }catch(e){anal=null}
@@ -1492,6 +1507,8 @@ function captureRef(silent){
 }
 function autoTick(){
   if(!stream||cdTimer||(S.auto==='off'&&!recording)){prevF=null;return}
+  /* automatic recording only watches while the camera screen is showing (S6) */
+  if(!recording&&!$('#camScreen').classList.contains('on')){prevF=null;return}
   if(Date.now()<warmUntil)return;               /* let exposure settle */
   if(!recording&&Date.now()<coolUntil){autoBadge('ひと休み中');return}
   var m=sampleMotion();
@@ -1639,7 +1656,11 @@ function markSample(m){
   var now=Date.now();
   hist.push({t:now,m:m});
   while(hist.length&&hist[0].t<now-3000)hist.shift();
-  if(baseN<10){baseM=(baseM*baseN+Math.min(m,20))/(baseN+1);baseN++;return}
+  if(hist.length<10)return;
+  /* the baseline is the quiet part of the last 3 seconds (the lowest quarter), not the
+     first second, which is usually the golfer walking back into the frame (S9) */
+  var sorted=hist.map(function(h){return h.m}).sort(function(a,b){return a-b});
+  baseM=Math.min(20,sorted[Math.floor(sorted.length/4)]);
   var th=swingTh();
   if(anal){
     if(lastImpact>recT0+400&&lastImpact!==lastChecked&&now>lastImpact+400){
@@ -1665,17 +1686,30 @@ function idb(){
       if(!d.objectStoreNames.contains('clips'))d.createObjectStore('clips',{keyPath:'id'});
       if(!d.objectStoreNames.contains('shots'))d.createObjectStore('shots',{keyPath:'id'});
     };
-    r.onsuccess=function(){db=r.result;res(db)};
+    r.onsuccess=function(){
+      db=r.result;
+      /* iOS drops the connection after the app was in the background: forget it so the next call reopens (S3) */
+      db.onclose=function(){db=null};
+      db.onversionchange=function(){try{db.close()}catch(e){}db=null};
+      res(db);
+    };
     r.onerror=function(){rej(r.error)};
   });
 }
-function store(mode,name){var n=name||'clips';return idb().then(function(d){return d.transaction(n,mode).objectStore(n)})}
+function store(mode,name){
+  var n=name||'clips';
+  return idb().then(function(d){
+    try{return d.transaction(n,mode).objectStore(n)}
+    catch(e){db=null;return idb().then(function(d2){return d2.transaction(n,mode).objectStore(n)})}   /* connection lost: reopen once */
+  });
+}
 function pr(r){return new Promise(function(res,rej){r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}})}
 function addClip(c){
   if(useMem){mem.unshift(c);trimMem();return Promise.resolve()}
   return store('readwrite').then(function(s){return pr(s.add(c))}).then(trimDB)
     .catch(function(e){
       if(isQuota(e))toast('スマホの空き容量が足りないため、撮った動画を保存できません。写真や動画を整理してから、もう一度お試しください（この動画は、ページを閉じるまでは見られます）');
+      else toast('動画をスマホに保存できなかったため、この画面を閉じるまでの一時保存にしました。必要な動画は、閉じる前にカメラロールに保存してください');
       useMem=true;mem.unshift(c);trimMem();
     });
 }
@@ -1685,7 +1719,7 @@ function listClips(){
   if(useMem)return Promise.resolve(mem.slice());
   return store('readonly').then(function(s){return pr(s.getAll())})
     .then(function(a){return a.sort(function(x,y){return y.id-x.id})})
-    .catch(function(){useMem=true;return mem.slice()});
+    .catch(function(){return mem.slice()});   /* a failed read does not switch saving off */
 }
 function delClip(id){
   if(useMem){mem=mem.filter(function(c){return c.id!==id});return Promise.resolve()}
@@ -1714,9 +1748,14 @@ function updateClip(c){
   return store('readwrite').then(function(st){return pr(st.put(c))}).catch(function(){});
 }
 function trimMem(){while(mem.length>20)mem.pop()}
+/* keep the newest 20 takes; favourites and takes with a note are never removed
+   to make room, and the person is told when anything is (S2) */
 function trimDB(){
   return listClips().then(function(a){
-    var ex=a.slice(20);
+    var plain=a.filter(function(c){return !c.fav&&!c.note});
+    var keepN=Math.max(0,20-(a.length-plain.length));
+    var ex=plain.slice(keepN);
+    if(ex.length)setTimeout(function(){toast('保存できる本数を超えたため、古い動画を'+ex.length+'本消しました（お気に入り・コメント付きは残します）')},1200);
     return Promise.all(ex.map(function(c){return delClip(c.id)}));
   }).catch(function(){});
 }
@@ -2172,6 +2211,7 @@ function openReview(id,from){
   });
 }
 $('#rBack').onclick=function(){
+  if(burning){toast('書き出し中です。終わるまでお待ちください');return}
   rv.pause();rv2.pause();
   hideScreens();
   if(reviewFrom==='home'){$('#homeScreen').classList.add('on');refreshHome()}
@@ -2290,7 +2330,10 @@ $('.libtab').addEventListener('click',function(e){
 function loadLib(){
   listShots().then(function(a){shots=a;renderList()});
 }
+var pickTok=0;
 function pick(c){
+  if(burning){toast('書き出し中です。終わるまでお待ちください');return}
+  var tok=++pickTok;
   cur=c;
   if(curURL)URL.revokeObjectURL(curURL);
   curURL=URL.createObjectURL(c.blob);
@@ -2302,6 +2345,7 @@ function pick(c){
      swing instead of at the address wait */
   var seek=function(){
     rv.removeEventListener('loadeddata',seek);
+    if(tok!==pickTok)return;   /* another clip was picked meanwhile (S11) */
     try{
       if(c.cut1>c.cut0)rv.currentTime=c.cut0;
       else if(c.swing)rv.currentTime=Math.max(0,c.swing-PRE);
@@ -2443,6 +2487,7 @@ $('#rSpeed').onclick=function(){
 };
 $('#rDel').onclick=function(){
   if(!cur)return;
+  if(burning){toast('書き出し中です。終わるまでお待ちください');return}
   var id=cur.id;
   delClip(id).then(function(){
     if(cmpId===id)cmpId=null;
@@ -2660,6 +2705,8 @@ var PRE=10;
 $('#rSave').onclick=function(){
   if(!cur)return;
   if(burning){toast('書き出し中です');return}
+  /* the clip and the playback speed as they were when the export began (S10, L5) */
+  var c0=cur,rate0=rv.playbackRate;
   var ext=(cur.type||'').indexOf('mp4')>=0?'mp4':'webm';
   var dur=isFinite(rv.duration)?rv.duration:0;
   /* the whole take goes out unless the person set a length themselves with
@@ -2702,17 +2749,17 @@ $('#rSave').onclick=function(){
   var parts=[],raf=0,k=W/(rc.width/(window.devicePixelRatio||1)),stopped=false;
   rec.ondataavailable=function(e){if(e.data&&e.data.size)parts.push(e.data)};
   rec.onstop=function(){
-    burning=false;
+    burning=false;rv.playbackRate=rate0;
     saveUI('busy',dest==='coach'?'送る準備中…':'保存中…');
     cancelAnimationFrame(raf);
     rv.pause();
     var t=rec.mimeType||'video/webm';
-    var nm='swing_'+cur.id+'_cut.'+(t.indexOf('mp4')>=0?'mp4':'webm');
+    var nm='swing_'+c0.id+'_cut.'+(t.indexOf('mp4')>=0?'mp4':'webm');
     /* the app's own library can take it straight away; anything that needs the
        share sheet has to wait for a fresh tap. Written as an ordinary MP4 so
        the phone reads its length correctly (see flatMp4) */
     flatMp4(new Blob(parts,{type:t})).then(function(b){
-      if(dest==='app'||dest==='coach') saveTo(b,nm,'video',{guide:cur.guide,note:cur.note}).then(function(r){saveResult(r,'video')});
+      if(dest==='app'||dest==='coach') saveTo(b,nm,'video',{guide:c0.guide,note:c0.note}).then(function(r){saveResult(r,'video')});
       else offerSave(b,nm);
     });
   };
@@ -2745,7 +2792,7 @@ $('#rSave').onclick=function(){
       if(rec.state!=='inactive'){try{rec.stop()}catch(e){}return}
       /* nothing was ever written: put the screen back rather than leave the
          button saying 書出中 for ever */
-      burning=false;
+      burning=false;rv.playbackRate=rate0;
       cancelAnimationFrame(raf);rv.pause();
       saveUI('fail','書き出せませんでした。もう一度お試しください');
     },250);
@@ -3411,12 +3458,6 @@ rc.addEventListener('pointercancel',function(){drawing=null;redraw()});
     });
     put(a);
   }
-  if(a.ver<8){
-    a.ver=8;
-    /* guide a size smaller, and the rear guide sits further left */
-    [`p1`,`p2`,`p3`].forEach(function(k){if(a[k])a[k].scale=DEF.scale});
-    put(a);
-  }
   if(a.ver<7){
     a.ver=7;
     ['p1','p2','p3'].forEach(function(k){if(a[k])a[k].zoom=1});
@@ -3447,11 +3488,17 @@ rc.addEventListener('pointercancel',function(){drawing=null;redraw()});
      ready and reload once, so a re-uploaded index.html is never stuck behind
      a cached copy */
   if('serviceWorker' in navigator&&location.protocol==='https:'){
-    var reloaded=false;
+    /* no reload on the very first visit (the worker only takes over), and never
+       in the middle of shooting or exporting: wait until the page is hidden (S1) */
+    var reloaded=false,hadCtl=!!navigator.serviceWorker.controller,wantReload=false;
+    var doReload=function(){if(reloaded)return;reloaded=true;location.reload()};
     navigator.serviceWorker.addEventListener('controllerchange',function(){
-      if(reloaded)return;
-      reloaded=true;
-      location.reload();
+      if(!hadCtl){hadCtl=true;return}
+      if(recording||burning||started){wantReload=true;return}
+      doReload();
+    });
+    document.addEventListener('visibilitychange',function(){
+      if(wantReload&&document.visibilityState==='hidden'&&!recording&&!burning)doReload();
     });
     navigator.serviceWorker.register('sw.js').then(function(reg){
       reg.update();

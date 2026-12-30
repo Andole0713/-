@@ -2,7 +2,7 @@
    Navigations are always fetched fresh so a re-uploaded index.html shows up
    immediately; the cache only stands in when the network fails. */
 /* index.html の #hVer と必ずそろえること */
-var CACHE = 'swingframe-v61';
+var CACHE = 'swingframe-v62';
 // マニフェストは会員ページと共有（../manifest.webmanifest）なので、ここではキャッシュしない
 var CORE = ['./', './index.html'];
 
@@ -42,13 +42,17 @@ self.addEventListener('fetch', function (e) {
   e.respondWith(
     fetch(isPage ? new Request(req.url, { cache: 'reload' }) : req)
       .then(function (res) {
-        var copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () {});
+        // うまく取れたものだけ保存する（エラーのページを保存しない）
+        if (res.ok) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () {});
+        }
         return res;
       })
       .catch(function () {
+        // つながらないとき：保存してあるものを出す。ページのときだけ、トップのページで代わりにする
         return caches.match(req).then(function (hit) {
-          return hit || caches.match('./index.html');
+          return hit || (isPage ? caches.match('./index.html') : Response.error());
         });
       })
   );

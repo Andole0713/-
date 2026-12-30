@@ -103,6 +103,10 @@ export async function getAccessToken(db: Db, env: Env, fetcher: FetchLike = fetc
     }).eq("id", 1);
     return t.access_token;
   } catch (e) {
+    // ほかの処理（webhook・毎日の確認・シフトの読み込み）が同時に鍵を新しくしていたら、そちらの鍵を使う
+    //（hacomono が古い鍵を使えなくする場合に、つながりが切れないように）
+    const { data: again } = await db.from("hacomono_oauth").select("access_token, refresh_token, expires_at").eq("id", 1).maybeSingle();
+    if (again?.access_token && again.refresh_token !== row.refresh_token && again.expires_at && Date.parse(again.expires_at) - Date.now() > 60_000) return again.access_token;
     const msg = e instanceof Error ? e.message : String(e);
     await db.from("hacomono_oauth").update({ last_error: msg.slice(0, 300) }).eq("id", 1);
     throw new HacomonoError(`${msg}。スタッフ画面の「hacomono とつなぐ」をもう一度押してください`);

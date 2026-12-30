@@ -4727,4 +4727,45 @@ end;
 $$;
 revoke execute on function public.plan_applications_guard() from public, anon, authenticated;
 
+-- =========================================================
+-- 会員の動画ファイルの保存：1日に20本まで（回数が1つでもあると、何本でも保存できていた）
+--   ふつうは1回の提出で1本。送り直しや失敗を見込んでも、1日20本あれば足りる
+-- =========================================================
+drop policy if exists "swing-videos: 本人がアップロード" on storage.objects;
+create policy "swing-videos: 本人がアップロード" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'swing-videos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and name ~* ('^' || auth.uid()::text || '/[a-z0-9_-][a-z0-9._-]{0,110}\.(mp4|mov|m4v|webm|3gp|3g2|qt|mkv|avi)$')
+    and public.can_submit_video()
+    and (select count(*) from storage.objects o
+          where o.bucket_id = 'swing-videos' and (storage.foldername(o.name))[1] = auth.uid()::text
+            and o.created_at > now() - interval '1 day') < 20
+  );
+
+-- =========================================================
+-- 送った動画のお気に入り（3つまで）：同時に押しても3つを超えないように、会員ごとに順番に処理する
+-- =========================================================
+create or replace function public.set_submission_favorite(p_sub uuid, p_on boolean)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare s public.submissions; n integer;
+begin
+  select * into s from public.submissions where id = p_sub;
+  if s.id is null or s.member_id <> auth.uid() then raise exception '動画が見つかりません'; end if;
+  perform pg_advisory_xact_lock(hashtext('fav:' || s.member_id::text));
+  if p_on then
+    if s.video_deleted_at is not null then raise exception 'この動画はすでに削除されているため、お気に入りにできません'; end if;
+    select count(*) into n from public.submissions where member_id = s.member_id and favorite_at is not null and id <> s.id;
+    if n >= 3 then raise exception 'お気に入りは3つまでです。どれかを外してから付けてください'; end if;
+    update public.submissions set favorite_at = coalesce(favorite_at, now()) where id = s.id;
+  else
+    update public.submissions set favorite_at = null where id = s.id;
+  end if;
+  select count(*) into n from public.submissions where member_id = s.member_id and favorite_at is not null;
+  return n;
+end $$;
+revoke all on function public.set_submission_favorite(uuid, boolean) from public, anon;
+grant execute on function public.set_submission_favorite(uuid, boolean) to authenticated;
+
 notify pgrst, 'reload schema';
