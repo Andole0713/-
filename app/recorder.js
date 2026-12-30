@@ -86,7 +86,7 @@ export function openRecorder({ src, title = '' }) {
     let sel = null; let drag = null; // 動かす：選んでいる図形と、つかんでいる場所
     let rec = null; let chunks = []; let mic = null; let t0 = 0; let timer = null; let outUrl = ''; let objUrl = ''; let raf = 0; let closed = false;
     // 字幕：subs は { s: 開始秒, e: 終了秒, text }。sr は聞き取り中の仕組み、burning は書き出し中の処理
-    let subs = []; let sr = null; let recLen = 0; let burning = null;
+    let subs = []; let sr = null; let recLen = 0; let burning = null; let subsDone = Promise.resolve(); let starting = false;
 
     // 動画は一度ダウンロードしてから使う（別のサーバーの動画のままだと、画面を録画できないため）
     fetch(src).then((r) => r.blob()).then((b) => {
@@ -347,9 +347,15 @@ export function openRecorder({ src, title = '' }) {
 
     const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     async function startRec() {
+      // 動画を読み込む前は録れない（空の動画になるため）。マイクの許可を待っている間に2回押されても、1つだけ始める
+      if (starting || !cv.width || video.readyState < 2) { if (!cv.width || video.readyState < 2) tipMsg('動画を読み込んでいます。少し待ってから押してください'); return; }
+      starting = true;
       try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch {
-        if (!confirm('マイクが使えません。声なしで録画しますか？（マイクの使用を許可すると声も録れます）')) return;
+        if (!confirm('マイクが使えません。声なしで録画しますか？（マイクの使用を許可すると声も録れます）')) { starting = false; return; }
       }
+      starting = false;
+      // 許可を待っている間に閉じられていたら、マイクを止めて終わる
+      if (closed) { mic?.getTracks().forEach((t) => t.stop()); mic = null; return; }
       const stream = cv.captureStream(30);
       mic?.getAudioTracks().forEach((t) => stream.addTrack(t));
       const mimeType = pickMime();
@@ -382,12 +388,19 @@ export function openRecorder({ src, title = '' }) {
       r.onend = () => { if (sr === r && rec && rec.state === 'recording') try { r.start(); } catch { /* 続けられないときは字幕なしで続ける */ } };
       try { r.start(); sr = r; } catch { /* 字幕なしで録画を続ける */ }
     }
+    // 止めたあとも、話し終わりの一言は少し遅れて届くので、それを待ってから一覧を作る（最大1.5秒。㉒）
     function stopSubs() {
-      const r = sr; sr = null; if (r) try { r.stop(); } catch { /* なし */ }
+      const r = sr; sr = null;
       $('.rec-live').hidden = true;
+      if (!r) return;
+      subsDone = new Promise((res) => { const t = setTimeout(res, 1500); r.onend = () => { clearTimeout(t); res(); }; });
+      try { r.stop(); } catch { /* なし */ }
     }
+    function tipMsg(t) { const el = $('.rec-tip'); el.textContent = t; el.hidden = false; clearTimeout(tipMsg.t); tipMsg.t = setTimeout(() => { el.hidden = true; }, 2500); }
     // 長い文は短く分けて、話した時間に合わせて並べる
     function addSub(text, s0, e0) {
+      // 録画を止めたあとに届いた一言も、録画の長さの中に収める
+      if (recLen) { e0 = Math.min(e0, recLen); s0 = Math.max(0, Math.min(s0, e0 - 0.8)); }
       const parts = splitSub(text); const span = Math.max(0.8, e0 - s0); let at = s0;
       parts.forEach((part) => { const d = Math.max(0.8, span * part.length / text.length); subs.push({ s: at, e: at + d, text: part }); at += d; });
     }
@@ -407,6 +420,7 @@ export function openRecorder({ src, title = '' }) {
       outUrl = URL.createObjectURL(blob);
       $('.rec-out').src = outUrl;
       $('.rec-review').hidden = false;
+      await subsDone;
       // 字幕の時間が重ならないように整える（次の字幕が始まる前に消す）
       subs.sort((a, b) => a.s - b.s);
       subs.forEach((x, i) => { const n = subs[i + 1]; if (n && x.e > n.s) x.e = Math.max(x.s + 0.4, n.s); if (recLen) x.e = Math.min(x.e, recLen + 0.5); });
@@ -429,17 +443,33 @@ export function openRecorder({ src, title = '' }) {
       cap.textContent = x ? x.text : ''; cap.hidden = !x;
     }
     // 字幕を重ねて書き出す：録った動画をもう一度流し、1コマずつ字幕を描いて録り直す
-    async function burn() {
+    // iPhone・iPad の Safari では、音の処理と動画の再生は「押した瞬間」に用意しておかないと動かない（㉓）
+    function prepBurn() {
+      const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = outUrl;
+      const AC = window.AudioContext || window.webkitAudioContext; let ac = null;
+      try { ac = new AC(); ac.resume?.(); } catch { ac = null; }
+      const unlock = v.play().then(() => { v.pause(); v.currentTime = 0; }, () => {});
+      return { v, ac, unlock };
+    }
+    async function burn(prep) {
       const list = subs.filter((x) => x.text.trim());
       const box = $('.rec-burn'); box.hidden = false; prog(0);
-      const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = outUrl;
-      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('load')); });
+      const { v, ac } = prep;
+      await prep.unlock;
+      // 読み込み（または頭への巻き戻し）が終わるのを待つ。来ないときも3秒で進める
+      if (v.readyState < 2 || v.seeking) {
+        await new Promise((res, rej) => {
+          const t = setTimeout(res, 3000);
+          const ok = () => { clearTimeout(t); res(); };
+          v.addEventListener('loadeddata', ok, { once: true }); v.addEventListener('seeked', ok, { once: true }); v.addEventListener('canplay', ok, { once: true });
+          v.onerror = () => { clearTimeout(t); rej(new Error('load')); };
+        });
+      }
       const c = document.createElement('canvas'); c.width = v.videoWidth || cv.width; c.height = v.videoHeight || cv.height;
       const x = c.getContext('2d');
       const stream = c.captureStream(30);
       // 声は、動画の音をそのまま使う（スピーカーには出さない）
-      const AC = window.AudioContext || window.webkitAudioContext; let ac = null;
-      try { ac = new AC(); const dest = ac.createMediaStreamDestination(); ac.createMediaElementSource(v).connect(dest); dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t)); } catch { /* 声なしになる */ }
+      try { const dest = ac.createMediaStreamDestination(); ac.createMediaElementSource(v).connect(dest); dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t)); } catch { /* 声なしになる */ }
       const mr = new MediaRecorder(stream, { mimeType: pickMime(), videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 }); const out = [];
       mr.ondataavailable = (e) => { if (e.data.size) out.push(e.data); };
       const done = new Promise((res) => { mr.onstop = res; });
@@ -455,10 +485,13 @@ export function openRecorder({ src, title = '' }) {
       };
       v.onended = () => setTimeout(() => { try { mr.stop(); } catch { /* なし */ } }, 200);
       paint(); mr.start(1000);
-      try { await v.play(); } catch { burning.cancel(); }
+      let failed = false;
+      try { await v.play(); } catch { failed = true; burning.cancel(); }
       await done;
       try { await ac?.close(); } catch { /* なし */ }
+      v.removeAttribute('src'); v.load();
       burning = null; box.hidden = true;
+      if (failed) throw new Error('play');   // 再生できなかった：字幕なしで使う案内を出す
       if (stopped) return null;
       return fixMp4(new Blob(out, { type: (mr.mimeType || 'video/webm').split(';')[0] }));
     }
@@ -470,7 +503,7 @@ export function openRecorder({ src, title = '' }) {
       if (closed) return;
       stopRec(); stopSubs(); burning?.cancel(); closed = true; cancelAnimationFrame(raf); video.pause();
       if (objUrl) URL.revokeObjectURL(objUrl);
-      if (outUrl && !result) URL.revokeObjectURL(outUrl);
+      if (outUrl) URL.revokeObjectURL(outUrl);   // 返すのは動画そのもの（Blob）なので、確認用のURLはいつも片付ける
       document.removeEventListener('keydown', onKey, true);
       ro?.disconnect(); window.removeEventListener('resize', fit);
       wrap.remove(); document.body.classList.remove('rec-open');
@@ -530,7 +563,7 @@ export function openRecorder({ src, title = '' }) {
         if (!subs.some((x) => x.text.trim())) { close(wrap._blob); return; }
         if (burning) return;
         $('.rec-out').pause();
-        burn().then((out) => { if (out) close(out); }).catch(() => {
+        burn(prepBurn()).then((out) => { if (out) close(out); }).catch(() => {
           $('.rec-burn').hidden = true; burning = null;
           alert('字幕を入れられませんでした。「字幕なしで使う」を選ぶか、パソコンの Chrome でお試しください。');
         });

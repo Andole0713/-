@@ -416,6 +416,34 @@ async function coachVideoUrl(l) {
   const { data } = await sb.storage.from(LESSON_VIDEO_BUCKET).createSignedUrl(l.coach_video_path, 3600);
   return data?.signedUrl || '';
 }
+// 録った解説動画を保存して、レッスンに付ける（失敗したら動画を残して「もう一度保存する」を出す）
+let cvPreviewUrl = null;
+async function saveCoachVideo(box, el, blob) {
+  const status = box.querySelector('.cv-status');
+  const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm';
+  const path = `${el.dataset.member || box.querySelector('[data-member]')?.dataset.member}/${Date.now()}-coach.${ext}`;
+  const file = new File([blob], `coach.${ext}`, { type: blob.type || `video/${ext}` });
+  box._blob = blob;
+  el.disabled = true;
+  try {
+    const saved = await uploadVideo(file, path, (r) => { status.textContent = `解説動画を保存しています… ${Math.round(r * 100)}%`; }, LESSON_VIDEO_BUCKET);
+    // 作り直したときは、保存前の作りかけを消す（保存済みのものはレッスンを保存したときに置き換わる）
+    const prev = box.querySelector('[name="coach_video_path"]').value;
+    if (prev && prev !== box.dataset.saved) sb.storage.from(LESSON_VIDEO_BUCKET).remove([prev]).then(() => {}, () => {});
+    box.querySelector('[name="coach_video_path"]').value = saved;
+    if (cvPreviewUrl) URL.revokeObjectURL(cvPreviewUrl);
+    box.querySelector('.cv-preview').innerHTML = coachVideoTag(cvPreviewUrl = URL.createObjectURL(blob));
+    status.textContent = `✓ 解説動画を付けました（${Math.round(file.size / 1048576 * 10) / 10}MB）。「レッスンを保存」で会員に届きます。`;
+    el.textContent = '🎙 解説動画を作り直す';
+    box._blob = null;
+    // 書きかけにも残す（保存の前に画面を離れても、付けた解説動画が戻るように）
+    const lf = box.closest('form[data-form="lesson"]'); if (lf) saveLessonDraft(lf);
+  } catch (e) {
+    status.innerHTML = `${esc(friendlyMsg(e))} <button type="button" class="btn-sm btn-sub" data-action="cv-retry">もう一度保存する</button>`;
+  }
+  el.disabled = false;
+}
+
 // 動画を読み込めなかったとき（D1・H2）
 const VIDEO_FAIL = '<p class="video-fail muted small">動画を読み込めませんでした。<button type="button" class="btn-sm btn-sub" data-action="retry-render">もう一度読み込む</button><br>続くときは、電波のよいところでお試しください。</p>';
 // 再生の途中で読み込めなくなった動画にも、同じ案内を出す
@@ -1941,7 +1969,8 @@ const SWING_EXEMPT_UPTO = 6; // 上級者1
 const SWING_EXEMPT_DAYS = 90;
 const SWING_EXEMPT_REASONS = [['injury', 'ケガ・痛み'], ['body', '体の柔らかさ・体格'], ['age', '年齢・体力']];
 // その日に効いている免除（項目の番号の集まり）
-const swingExemptOn = (list, day) => new Set((list || []).filter((x) => x?.id && (!x.until || x.until >= day)).map((x) => x.id));
+// その日に効いていた免除（始めた日より前・終わった日より後の採点には使わない。過去の採点のレベルが変わらないように。㉑）
+const swingExemptOn = (list, day) => new Set((list || []).filter((x) => x?.id && (!x.since || x.since <= day) && (!x.until || x.until >= day) && (!x.ended_on || x.ended_on > day)).map((x) => x.id));
 const swingReqMissing = (row, lv, ex = new Set()) => {
   if (!swingIsV2(row)) return [];
   const ch = swingChecks(row); const e = lv <= SWING_EXEMPT_UPTO ? ex : new Set();
@@ -1967,10 +1996,19 @@ function swingOverall(row) {
 function swingEligible(row, ex) {
   const lv = swingLevelOf(swingOverall(row) ?? 0);
   const miss = lv > 0 ? swingReqMissing(row, lv, ex) : [];
-  if (!miss.length) return lv;
-  const named = miss.filter((c) => swingReqLevel(c.id) <= SWING_EXEMPT_UPTO);
-  if (named.length < 2) return lv - 1;
-  return Math.max(0, Math.min(lv - 1, Math.min(...named.map((c) => swingReqLevel(c.id))) - 1));
+  const rule = (m) => {
+    if (!m.length) return lv;
+    const named = m.filter((c) => swingReqLevel(c.id) <= SWING_EXEMPT_UPTO);
+    if (named.length < 2) return lv - 1;
+    return Math.max(0, Math.min(lv - 1, Math.min(...named.map((c) => swingReqLevel(c.id))) - 1));
+  };
+  // 免除は上級者1までの決まり。点数が上級者2から上でも、免除した項目が足りないだけなら上級者1で止める
+  //（免除した項目を「できていない」と数えて、大きく下げない。⑮）
+  if (lv > SWING_EXEMPT_UPTO && ex?.size) {
+    const exMiss = miss.filter((c) => ex.has(c.id));
+    if (exMiss.length) return Math.min(rule(miss.filter((c) => !ex.has(c.id))), SWING_EXEMPT_UPTO);
+  }
+  return rule(miss);
 }
 // 前回のレベルから今回のレベルを決める（上がるときはすぐ、下がるときは1回に1段まで）
 function swingNextLevel(row, prevLv, ex) {
@@ -2031,13 +2069,14 @@ function swingBuildSummary(row, prevRow, prevSummary, exList) {
 }
 // その会員の採点を古い順にたどって、結果（summary）を作り直す（採点を消したとき・結果のない古い採点があるとき）
 async function swingRecompute(memberId, exList) {
-  const rows = await sb.from('swing_scores').select('*').eq('member_id', memberId).order('scored_on').order('created_at').then((r) => r.data || [], () => []);
+  const rows = await must(sb.from('swing_scores').select('*').eq('member_id', memberId).order('scored_on').order('created_at'));
   rows.sort((a, b) => (a.scored_on === b.scored_on ? String(a.created_at).localeCompare(String(b.created_at)) : String(a.scored_on).localeCompare(String(b.scored_on))));
   let prevRow = null; let prevSum = null;
   for (const r of rows) {
     if (!swingIsV2(r)) continue;
     const sum = swingBuildSummary(r, prevRow, prevSum, exList);
-    if (JSON.stringify(sum) !== JSON.stringify(r.summary)) await sb.from('swing_scores').update({ summary: sum }).eq('id', r.id);
+    // 書けなかったら知らせる（会員の画面の結果が古いままにならないように）
+    if (JSON.stringify(sum) !== JSON.stringify(r.summary)) await must(sb.from('swing_scores').update({ summary: sum }).eq('id', r.id));
     r.summary = sum; prevRow = r; prevSum = sum;
   }
 }
@@ -2316,7 +2355,8 @@ async function viewSwingAdmin(memberId, again = false) {
   state.swingAdmin = { memberId, last, priv };
   const ch = swingChecks(last);
   const near = new Set(last?.scores?.near || []);
-  const exPrev = new Map((priv || []).filter((x) => x?.id).map((x) => [x.id, x]));
+  // いま続いている免除だけ（終わった免除は、過去の採点のために残してある）
+  const exPrev = new Map((priv || []).filter((x) => x?.id && !x.ended_on).map((x) => [x.id, x]));
   const reqIds = swingReqUpTo(SWING_EXEMPT_UPTO);
   const tg = last?.scores?.target || {};
   const dd = { driver: subDist?.driver ?? last?.scores?.dist?.driver ?? '', iron7: subDist?.iron7 ?? last?.scores?.dist?.iron7 ?? '' };
@@ -4411,8 +4451,11 @@ async function refreshPayType(wrap) {
   const hint = wrap.querySelector('[data-pay-hint]');
   const mid = wrap.querySelector('select[name="member_id"]')?.value;
   if (!sel || !mid) return;
+  const seq = (wrap._paySeq = (wrap._paySeq || 0) + 1);
   const { count, error } = await sb.from('credits').select('id', { count: 'exact', head: true })
     .eq('member_id', mid).eq('kind', 'meeting').is('used_at', null).gte('expires_on', today());
+  // 会員を続けて切り替えたとき、前の会員の答えで上書きしない
+  if (seq !== wrap._paySeq || wrap.querySelector('select[name="member_id"]')?.value !== mid) return;
   creditsReady = !error;
   if (error) { sel.closest('.modal-form').querySelectorAll('[data-pay-type], [data-pay-hint]').forEach((x) => x.remove()); return; }
   sel.options[0].textContent = `権利を使う（残り${count}回）`;
@@ -5063,7 +5106,7 @@ async function viewMemberDetail(id, tab) {
   return header(m.name || '会員詳細', 'admin/members') + `<div class="content wide md-page">
     ${m.deletion_requested_at ? `<div class="notice warn-box">この会員はアカウントの削除を申し込んでいます。<b>${fmtDate(deleteOn(m))}</b> にすべての記録が削除されます（それまでに会員がログインすると元に戻せます）。</div>`
       : m.cancel_at ? `<div class="notice">Webで解約済みです。<b>${fmtDate(m.cancel_at)}</b> まで利用できます。</div>` : ''}
-    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点${swingIsCustom(mSwing?.last) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}${swingExemptOn(mSwing?.exempt, today()).size ? ` <span class="swf-mode ex">必須免除 ${swingExemptOn(mSwing.exempt, today()).size}</span>` : ''}${(mSwing?.exempt || []).some((x) => x?.until && x.until < today()) ? ' <span class="swf-mode on">免除の見直し</span>' : ''}</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
+    <div class="card md-head"><div class="between"><div><b>${esc(m.name || '（名前未設定）')}</b><div class="muted small">${esc(m.email)}・登録日 ${fmtDate(m.created_at)}</div></div><div class="md-head-r">${memberPill(m)}${staff ? '' : `<a class="btn btn-sm btn-sub" href="#/admin/swing/${m.id}">📊 スイング採点${swingIsCustom(mSwing?.last) ? ' <span class="swf-mode on">✎ カスタム中</span>' : ''}${swingExemptOn(mSwing?.exempt, today()).size ? ` <span class="swf-mode ex">必須免除 ${swingExemptOn(mSwing.exempt, today()).size}</span>` : ''}${(mSwing?.exempt || []).some((x) => x?.until && x.until < today() && !x.ended_on) ? ' <span class="swf-mode on">免除の見直し</span>' : ''}</a>`}<a class="btn btn-sm btn-sub" href="#/admin/concierge/${m.id}">💬 連絡</a></div></div></div>
     <div class="md-tabs" role="tablist">${tabs.map(([k, label, , badge, bc]) => `<button type="button" role="tab" data-action="md-tab" data-tab="${k}" class="${k === cur ? 'on' : ''}" aria-selected="${k === cur}">${label}${badge ? `<em class="${bc || ''}">${badge}</em>` : ''}</button>`).join('')}</div>
     ${tabs.map(([k, , html]) => `<section class="md-pane" data-pane="${k}"${k === cur ? '' : ' hidden'}>${html}</section>`).join('')}
   </div>` + adminNav('admin/members');
@@ -5382,7 +5425,7 @@ async function viewMeetingPrep(id) {
   const ev = (n) => esc(entry?.[n] || '');
   const contentMax = 'chart_entry_id' in mt ? CHART_CONTENT_MAX : CHART_CONTENT_MAX_OLD;
   const recordForm = `<section class="card mtg-rec"><div class="between"><b>📝 ミーティングの記録</b><span class="muted small">ミーティング中は単語だけでOK。終わってから整えて保存</span></div>
-      <form class="form" data-form="mtg-record" data-id="${mt.id}" data-member="${mid}">
+      <form class="form" data-form="mtg-record" data-id="${mt.id}" data-member="${mid}" data-day="${esc(new Date(new Date(mt.scheduled_at).getTime() + 9 * 3600000).toISOString().slice(0, 10))}">
         <div class="seg-radio">${[['done', '完了'], ['no_show', '欠席'], ['canceled', 'キャンセル']].map(([k, l]) => `<label><input type="radio" name="mstatus" value="${k}"${(done ? mt.status : 'done') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
         <div class="mtg-ai"><b>Zoomの要約</b> <span class="muted small">（任意・会員には見えません）</span>
           <p class="muted small" style="margin:2px 0 6px">ミーティングのあとに届く Zoom の要約を貼り付けて、そのまま直せます。保存するとカルテに残ります。「まとめの下書きにする」で、会員へのまとめの欄に入れて直すこともできます。</p>
@@ -6432,7 +6475,7 @@ async function viewReport(ym) {
 
 // 新規（提出動画から / 会員から）または既存レッスンの編集
 // レッスンの書きかけ（この端末に自動で保存。公開・更新したら消す）
-const LESSON_FIELDS = ['lesson_date', 'title', 'point', 'feedback', 'practice', 'video_url'];
+const LESSON_FIELDS = ['lesson_date', 'title', 'point', 'feedback', 'practice', 'video_url', 'coach_video_path'];
 const lessonDraftKey = ({ id, submission, member }) => `atg-draft:lesson:${id || (submission ? `s:${submission}` : `m:${member}`)}`;
 const readDraft = (key) => { try { return JSON.parse(local.get(key) || 'null'); } catch { return null; } };
 let draftTimer;
@@ -6441,7 +6484,8 @@ function saveLessonDraft(f) {
   draftTimer = setTimeout(() => {
     const d = { at: new Date().toISOString() };
     LESSON_FIELDS.forEach((n) => { d[n] = f.elements[n]?.value ?? ''; });
-    local.set(lessonDraftKey(f.dataset), JSON.stringify(d));
+    // 保存の途中でレッスンの番号が付いても、同じ書きかけに保存し続ける
+    local.set(f.dataset.draftKey || (f.dataset.draftKey = lessonDraftKey(f.dataset)), JSON.stringify(d));
     const st = document.getElementById('draft-status');
     if (st) st.textContent = `書きかけを自動保存しました（${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}）`;
   }, 500);
@@ -6487,6 +6531,9 @@ async function viewLessonForm(route) {
   if (route[2] === 'new' && route[3] === 's') {
     submission = await must(sb.from('submissions').select('*, profiles!member_id(name)').eq('id', route[4]).maybeSingle());
     if (!submission) return header('レッスン作成', 'admin/inbox') + '<div class="content"><div class="empty">提出が見つかりません</div></div>';
+    // この提出動画のレッスンがもうあれば、新しく作らずにそのレッスンを開く（戻るボタンや別のタブで二重に作らないように。⑰）
+    const made = await sb.from('lessons').select('id').eq('submission_id', submission.id).limit(1).then((r) => r.data?.[0] || null, () => null);
+    if (made) { toast('この提出動画のレッスンはもう作ってあります。そのレッスンを開きました'); go(`admin/lesson/${made.id}`); return ''; }
     memberId = submission.member_id;
     if (claimOn(submission) && !submission.claimed_by && submission.status === 'pending') {
       const now = new Date().toISOString();
@@ -6905,22 +6952,12 @@ const actions = {
     if (!rec.canRecord()) { toast('このブラウザでは録画できません。パソコンの Chrome か、iPad・iPhone の Safari（最新）でお試しください。', true); return; }
     const blob = await rec.openRecorder({ src, title: el.dataset.title || '' });
     if (!blob) return;
-    const status = box.querySelector('.cv-status');
-    const ext = /mp4/.test(blob.type) ? 'mp4' : 'webm';
-    const path = `${el.dataset.member}/${Date.now()}-coach.${ext}`;
-    const file = new File([blob], `coach.${ext}`, { type: blob.type || `video/${ext}` });
-    el.disabled = true;
-    try {
-      await uploadVideo(file, path, (r) => { status.textContent = `解説動画を保存しています… ${Math.round(r * 100)}%`; }, LESSON_VIDEO_BUCKET);
-      // 作り直したときは、保存前の作りかけを消す（保存済みのものはレッスンを保存したときに置き換わる）
-      const prev = box.querySelector('[name="coach_video_path"]').value;
-      if (prev && prev !== box.dataset.saved) sb.storage.from(LESSON_VIDEO_BUCKET).remove([prev]).then(() => {}, () => {});
-      box.querySelector('[name="coach_video_path"]').value = path;
-      box.querySelector('.cv-preview').innerHTML = coachVideoTag(URL.createObjectURL(blob));
-      status.textContent = `✓ 解説動画を付けました（${Math.round(file.size / 1048576 * 10) / 10}MB）。「レッスンを保存」で会員に届きます。`;
-      el.textContent = '🎙 解説動画を作り直す';
-    } catch (e) { status.textContent = ''; toast(e.message || '解説動画を保存できませんでした', true); }
-    el.disabled = false;
+    await saveCoachVideo(box, el, blob);
+  },
+  // 解説動画の保存に失敗したとき：録った動画は残してあるので、撮り直さずにもう一度保存する（⑲）
+  'cv-retry': async (el) => {
+    const box = el.closest('.coach-vid'); const btn = box.querySelector('[data-action="rec-open"]');
+    if (box._blob) await saveCoachVideo(box, btn || el, box._blob);
   },
   // ドリルの動画を編集して作る（パソコン向けの編集画面）
   'ed-open': async (el) => {
@@ -7409,7 +7446,13 @@ const actions = {
     const staffId = staffOn ? v.staff_id || null : null;
     if (staffOn && !(await confirmClash(staffId, at.toISOString(), el.dataset.id, staff))) return;
     const moved = !cur || new Date(cur.scheduled_at).getTime() !== at.getTime();
-    const row = { scheduled_at: at.toISOString(), duration_min: Number(v.duration_min) || MEETING_MIN, status: 'scheduled', ...(staffOn ? { staff_id: staffId } : {}), ...(linkOn ? meetLinkRow(v) : {}) };
+    // 状態（実施・キャンセル・欠席）は変えない。キャンセル・欠席の予約の日時を変えたときだけ、予定に戻すか確かめる（⑳）
+    let status = cur?.status || 'scheduled';
+    if (moved && ['canceled', 'no_show'].includes(status)) {
+      const back = await confirmDialog({ title: 'この予約を「予定」に戻しますか？', body: `<p>いまは「${status === 'canceled' ? 'キャンセル' : '欠席'}」になっています。予定に戻すと、支払い方法が「回数」のときは回数を1回使います。</p>`, ok: '予定に戻す', cancel: '状態はそのまま' });
+      if (back) status = 'scheduled';
+    }
+    const row = { scheduled_at: at.toISOString(), duration_min: Number(v.duration_min) || MEETING_MIN, status, ...(staffOn ? { staff_id: staffId } : {}), ...(linkOn ? meetLinkRow(v) : {}) };
     // 日時を変えたら、事前アンケートのお願い・前日のお知らせメールを、新しい日時でもう一度送れるようにする
     if (moved && cur && 'pre_reminded_at' in cur) row.pre_reminded_at = null;
     if (moved && cur && 'reminded_at' in cur) row.reminded_at = null;
@@ -7946,28 +7989,35 @@ const forms = {
       return id ? { id, text } : null;
     }).filter(Boolean);
     // 必須の免除（身体的な特徴でできない場合だけ・理由が必要・1人2項目まで）
-    const prevEx = new Map((state.swingAdmin?.priv || []).map((x) => [x.id, x]));
-    const exempt = [...f.querySelectorAll('input[name="ex"]:checked')].map((x) => {
+    const prevList = (state.swingAdmin?.priv || []).filter((x) => x?.id);
+    const prevEx = new Map(prevList.filter((x) => !x.ended_on).map((x) => [x.id, x]));
+    const active = [...f.querySelectorAll('input[name="ex"]:checked')].map((x) => {
       const id = x.value; const reason = f[`ex_r_${id}`].value; const memo = f[`ex_m_${id}`].value.trim();
       if (!reason) throw new Error(`${id} の免除：理由（ケガ・痛み／体の柔らかさ・体格／年齢・体力）を選んでください`);
       if (!memo) throw new Error(`${id} の免除：どんな身体的な特徴でできないのか、具体的に書いてください`);
       const pv = prevEx.get(id); const keep = pv && pv.until && pv.until >= today();
       return { id, reason, memo, by: keep ? pv.by : state.profile.id, since: keep ? pv.since : today(), until: keep ? pv.until : isoDaysFrom(SWING_EXEMPT_DAYS).slice(0, 10) };
     });
-    if (exempt.length > SWING_EXEMPT_MAX) throw new Error(`必須の免除は、1人${SWING_EXEMPT_MAX}項目までです`);
+    if (active.length > SWING_EXEMPT_MAX) throw new Error(`必須の免除は、1人${SWING_EXEMPT_MAX}項目までです`);
+    // 終わった免除は消さずに「終わった日」を付けて残す（過去の採点のレベルが変わらないように。㉑）
+    const nextDay = (ymd) => { const [y, mo, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d + 1)).toISOString().slice(0, 10); };
+    const kept = new Set(active.filter((a) => prevEx.get(a.id)?.since === a.since).map((a) => a.id));
+    const history = prevList.filter((x) => x.ended_on || !kept.has(x.id)).map((x) => (x.ended_on ? x
+      : { ...x, ended_on: x.until && x.until < today() ? nextDay(x.until) : today() }));
+    const exempt = [...history, ...active];
     const comments = {}, drills = {};
     for (const [id] of SWING_P) {
       const c = f[`c_${id}`].value.trim(); if (c) comments[id] = c;
       const d = f[`d_${id}`].value; if (d) drills[id] = d;
     }
-    // 免除はスタッフだけが読める表へ（体の事情のメモを含むため）
-    await must(sb.from('swing_private').upsert({ member_id: f.dataset.member, exempt, updated_at: new Date().toISOString() }, { onConflict: 'member_id' }));
     const row = swingFormRow(f);
     await must(sb.from('swing_scores').insert({
       member_id: f.dataset.member, lesson_id: f.lesson_id.value || null, scored_on: f.scored_on.value || today(),
       scores: { v: 2, checks, focus, near: row.scores.near.filter((id) => !checks.includes(id)), target: row.scores.target, dist: row.scores.dist },
       comments, drills, note: f.note.value.trim(), created_by: state.profile.id,
     }));
+    // 免除はスタッフだけが読める表へ（体の事情のメモを含むため）。採点を保存できてから書く
+    await must(sb.from('swing_private').upsert({ member_id: f.dataset.member, exempt, updated_at: new Date().toISOString() }, { onConflict: 'member_id' }));
     // 会員の画面に出す結果（summary）を、古い順に作り直す（日付をさかのぼって入れたときも、レベルの流れが合うように）
     await swingRecompute(f.dataset.member, exempt);
     toast('採点を保存しました。会員のホームとスイング採点の画面に表示されます'); render();
@@ -8056,7 +8106,8 @@ const forms = {
       if (u.data?.length) entryId = mt.chart_entry_id;
     }
     if (!entryId) {
-      const row = { ...base, member_id: member, entry_date: today() };
+      // カルテの日付は、記録した日ではなくミーティングの日（日本時間）
+      const row = { ...base, member_id: member, entry_date: f.dataset.day || today() };
       let r = await sb.from('chart_entries').insert({ ...row, ...more }).select('id').single();
       if (r.error) r = await sb.from('chart_entries').insert({ ...row, content: [content, v('changes') && `よくなった点：${v('changes')}`, v('memo') && `メモ：${v('memo')}`].filter(Boolean).join('\n').slice(0, max) }).select('id').single();
       if (r.error) {
@@ -8589,38 +8640,53 @@ const forms = {
     // 新しいドリルが入力されていれば、先にドリル集へ登録しておく
     const drillIds = [...f.querySelectorAll('input[name="drill"]:checked')].map((i) => i.value);
     const nd = drillFromForm(f, 'ld_');
-    if (nd.title || nd.file || nd.url) drillIds.push(await createDrill(nd, drillProgress('ld_')));
+    // 新しいドリルは1回だけ登録する（保存をやり直したときに、同じドリルが2つできないように）
+    if (f.dataset.newDrill) drillIds.push(f.dataset.newDrill);
+    else if (nd.title || nd.file || nd.url) { f.dataset.newDrill = await createDrill(nd, drillProgress('ld_')); drillIds.push(f.dataset.newDrill); }
     const saveDrills = async (lessonId) => {
       await must(sb.from('lesson_drills').delete().eq('lesson_id', lessonId));
       if (drillIds.length) await must(sb.from('lesson_drills').insert(drillIds.map((drill_id, i) => ({ lesson_id: lessonId, drill_id, sort_order: i }))));
     };
-    local.del(lessonDraftKey(f.dataset));
+    // 書きかけは、保存がすべて終わってから消す（途中で失敗したら残す。⑱）
+    clearTimeout(draftTimer);
+    const draftKey = f.dataset.draftKey || (f.dataset.draftKey = lessonDraftKey(f.dataset));
     let notice = 'レッスンを保存しました';
     if (f.dataset.id) {
       await must(sb.from('lessons').update(row).eq('id', f.dataset.id));
-      await saveDrills(f.dataset.id);
     } else {
+      // 作れた時点でこのフォームを「更新」に切り替える（あとの手順で失敗して押し直しても、レッスンが2つできないように。⑯）
       const created = await must(sb.from('lessons').insert({ ...row, member_id: f.dataset.member, submission_id: f.dataset.submission || null }).select('id').single());
-      await saveDrills(created.id);
+      f.dataset.id = created.id; f.dataset.fresh = '1';
+    }
+    await saveDrills(f.dataset.id);
+    // 解説動画を差しかえた・外したときは、前の動画を保存場所から消す（残ったままにしない）
+    const cvb = f.querySelector('.coach-vid');
+    if (cvb?.dataset.saved && cvb.dataset.saved !== (f.coach_video_path?.value || '')) {
+      sb.storage.from(LESSON_VIDEO_BUCKET).remove([cvb.dataset.saved]).then(() => {}, () => {});
+      cvb.dataset.saved = f.coach_video_path?.value || '';
+    }
+    if (f.dataset.fresh) {
       if (f.dataset.submission) await must(sb.from('submissions').update({ status: 'reviewed' }).eq('id', f.dataset.submission));
-      if (f.notify?.checked) {
+      if (f.notify?.checked && !f.dataset.notified) {
+        f.dataset.notified = '1';
         try {
-          const r = await callFunction('notify-lesson', { lesson_id: created.id });
+          const r = await callFunction('notify-lesson', { lesson_id: f.dataset.id });
           notice = r?.sent ? 'レッスンを保存し、会員にメールでお知らせしました' : 'レッスンを保存しました（この会員はお知らせメールを停止しています）';
         } catch {
           notice = 'レッスンを保存しました（お知らせメールは送れませんでした）';
         }
       }
     }
+    local.del(draftKey);
     toast(notice);
     // 提出動画から書いたときは、いまの絞り込みの順で次の確認待ちの動画を開けるようにする
-    if (f.dataset.submission && !f.dataset.id) {
+    if (f.dataset.submission && f.dataset.fresh) {
       const next = await nextInboxItem(f.dataset.submission);
       if (next && await confirmDialog({ title: 'レッスンを保存しました', body: `<p>${esc(notice)}</p><p>続けて、次の確認待ちの動画を開きますか？</p>`, ok: '次の動画へ', cancel: '一覧に戻る' })) {
         go(`admin/lesson/new/s/${next}`); return;
       }
     }
-    go(f.dataset.submission && !f.dataset.id ? 'admin/inbox' : `admin/member/${f.dataset.member}/lesson`);
+    go(f.dataset.submission && f.dataset.fresh ? 'admin/inbox' : `admin/member/${f.dataset.member}/lesson`);
   },
 };
 // 提出動画の一覧（いまの絞り込みの順）で、この動画の次にある、まだ確認待ちの動画
