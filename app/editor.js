@@ -232,7 +232,9 @@ export function openEditor({ title = '' } = {}) {
 
     // ===== 素材の読み込み =====
     async function addBlob(blob, key = uid()) {
-      B.set(key, blob); await kvSet(`b:${key}`, blob);
+      B.set(key, blob);
+      // 保存できなかったら知らせる（黙っていると、次に開いたとき素材が消えている。E2）
+      if ((await kvSet(`b:${key}`, blob)) === null) tip('素材をパソコンに保存できませんでした（空き容量が足りないかもしれません）。このまま編集はできますが、閉じると消えることがあります', 6000);
       return key;
     }
     function seekTo(v, t) {
@@ -258,6 +260,11 @@ export function openEditor({ title = '' } = {}) {
       const v = document.createElement('video'); v.preload = 'auto'; v.playsInline = true; v.muted = true; v.src = url;
       $('.ved-media').appendChild(v);
       await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('この動画は読み込めませんでした（このブラウザで再生できない形式かもしれません）')); });
+      // 長さが分からない動画（一部のスマホの録画）：最後まで飛ばして長さを確かめる（E3）
+      if (!Number.isFinite(v.duration) || v.duration <= 0) {
+        await new Promise((res) => { const t = setTimeout(res, 4000); v.addEventListener('durationchange', () => { if (Number.isFinite(v.duration)) { clearTimeout(t); res(); } }); v.currentTime = 1e9; });
+        if (!Number.isFinite(v.duration) || v.duration <= 0) { v.remove(); URL.revokeObjectURL(url); throw new Error('この動画は長さが分かりませんでした。一度ほかのアプリで保存し直してから入れてください'); }
+      }
       await seekTo(v, Math.min(0.1, v.duration / 2));
       const m = { video: v, w: v.videoWidth, h: v.videoHeight, dur: v.duration, url, thumb: thumbOf(v, v.videoWidth, v.videoHeight) };
       v.addEventListener('seeked', dirty);
@@ -556,12 +563,14 @@ export function openEditor({ title = '' } = {}) {
       playing = true; tAt = T; clock = performance.now(); syncMedia(true); $('.ved-play').textContent = '❚❚';
     }
     function pause() {
+      // ナレーションの録音中に止めたら、録音もそこで終える（声と字幕がずれないように。E1）
+      if (recState) { stopNarr(); return; }
       playing = false; $('.ved-play').textContent = '▶';
       if (active) active.pause(); active = null;
       P.nars.forEach((n) => M.get(n.key)?.audio?.pause()); if (P.bgm) M.get(P.bgm.key)?.audio?.pause();
       syncMedia(true); dirty();
     }
-    function seek(t) { T = clamp(t, 0, L.total); if (playing) { tAt = T; clock = performance.now(); syncMedia(true); } else syncMedia(true); dirty(); placePh(); }
+    function seek(t) { if (recState) { tip('ナレーションの録音中は、位置を動かせません', 1800); return; } T = clamp(t, 0, L.total); if (playing) { tAt = T; clock = performance.now(); syncMedia(true); } else syncMedia(true); dirty(); placePh(); }
 
     function fitCanvas() {
       const [W, H] = dims(); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -1010,8 +1019,13 @@ export function openEditor({ title = '' } = {}) {
       layout(); T = L.starts.get(still.id) + 0.01; select('seg', still.id); changed();
       tip('止めた画面を入れました（2秒）。この上に線や番号を描くと、止まっているあいだ出ます', 3500);
     }
-    function deleteSel() {
+    async function deleteSel() {
       if (!sel) return; const o = selObj(); if (!o) return;
+      // この区間から始まる声（ナレーション）も一緒に消えるので、先に確かめる（E4）
+      if (sel.kind === 'seg' && P.nars.some((n) => n.seg === o.id)) {
+        const r = await modal('<h3>この区間を消しますか？</h3><p>この区間から始まる<b>ナレーション（声）も一緒に消えます</b>。字幕は残るので、必要なら消してください。</p>', [['cancel', 'やめる'], ['ok', '消す']]);
+        if (r?.btn !== 'ok') return;
+      }
       snap();
       if (sel.kind === 'seg') { P.segs = P.segs.filter((s) => s !== o); P.ovs = P.ovs.filter((v) => v.seg !== o.id); P.nars = P.nars.filter((n) => n.seg !== o.id); }
       if (sel.kind === 'ov') P.ovs = P.ovs.filter((v) => v !== o);
@@ -1154,6 +1168,9 @@ export function openEditor({ title = '' } = {}) {
       let err = null;
       const venc = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => { err = e; } });
       venc.configure({ codec: vcodec, width: W, height: H, bitrate, framerate: FPS, latencyMode: 'quality' });
+      // 途中でやめた・失敗したときも、書き出しの仕組みを必ず片付ける（何度もやめると書き出せなくなるため）
+      let aenc = null;
+      try {
       const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d', { willReadFrequently: false });
       const n = Math.max(1, Math.round(total * FPS)); let lastKey = ''; const t0 = performance.now();
       if (playing) pause();
@@ -1170,7 +1187,7 @@ export function openEditor({ title = '' } = {}) {
       await venc.flush(); venc.close();
       if (acodec) {
         onProg(0.94, '音を入れています…');
-        const aenc = new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: (e) => { err = e; } });
+        aenc = new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: (e) => { err = e; } });
         aenc.configure({ codec: acodec[0], sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 });
         const L0 = audio.getChannelData(0); const R0 = audio.getChannelData(1); const step = 1024;
         for (let i = 0; i < audio.length; i += step) {
@@ -1184,6 +1201,10 @@ export function openEditor({ title = '' } = {}) {
       if (err) throw err;
       muxer.finalize(); onProg(1, 'できあがりました');
       return new Blob([target.buffer], { type: 'video/mp4' });
+      } finally {
+        try { if (venc.state !== 'closed') venc.close(); } catch { /* 片付け済み */ }
+        try { if (aenc && aenc.state !== 'closed') aenc.close(); } catch { /* 片付け済み */ }
+      }
     }
     async function doExport() {
       if (!P.segs.length) { tip('先に動画を追加してください', 2000); return; }
@@ -1205,7 +1226,7 @@ export function openEditor({ title = '' } = {}) {
         const url = URL.createObjectURL(blob); const mb = Math.round(blob.size / 1048576 * 10) / 10;
         box.innerHTML = `<div class="ved-dlg wide"><h3>できあがりました（${mb}MB）</h3><video src="${url}" controls playsinline class="ved-out"></video>
           <div class="ved-dlg-btns"><button type="button" class="ved-ghost" data-x="back">編集に戻る</button><a class="ved-ghost" href="${url}" download="${esc((P.title || 'ドリル動画').replace(/[\\/:*?"<>|]/g, ''))}.mp4">パソコンに保存</a><button type="button" class="ved-go" data-x="use">この動画を使う</button></div></div>`;
-        box.querySelector('[data-x="back"]').onclick = () => { box.hidden = true; box.innerHTML = ''; };
+        box.querySelector('[data-x="back"]').onclick = () => { box.hidden = true; box.innerHTML = ''; URL.revokeObjectURL(url); };
         box.querySelector('[data-x="use"]').onclick = () => finish(new File([blob], `drill-${Date.now()}.mp4`, { type: 'video/mp4' }));
       } catch (e) {
         box.innerHTML = `<div class="ved-dlg"><h3>${e.name === 'AbortError' ? '中止しました' : '書き出せませんでした'}</h3><p>${esc(e.name === 'AbortError' ? '編集の内容はそのまま残っています。' : (e.message || String(e)))}</p><div class="ved-dlg-btns"><button type="button" class="ved-go" data-x="back">編集に戻る</button></div></div>`;
@@ -1359,7 +1380,10 @@ export function openEditor({ title = '' } = {}) {
           tip('読み込んでいます…', 0);
           const keys = new Set([...draftP.segs.map((s) => s.key), ...draftP.nars.map((n) => n.key), draftP.bgm?.key].filter(Boolean));
           for (const k of keys) { try { await loadMedia(k); } catch { /* 読み込めない素材は飛ばす */ } }
-          draftP.segs = draftP.segs.filter((s) => s.kind === 'card' || M.has(s.key)); draftP.nars = draftP.nars.filter((n) => M.has(n.key)); if (draftP.bgm && !M.has(draftP.bgm.key)) draftP.bgm = null;
+          const before = draftP.segs.length + draftP.nars.length;
+          draftP.segs = draftP.segs.filter((s) => s.kind === 'card' || M.has(s.key)); draftP.nars = draftP.nars.filter((n) => M.has(n.key));
+          const lost = before - draftP.segs.length - draftP.nars.length;
+          if (lost) setTimeout(() => tip(`読み込めなかった素材が${lost}個ありました（保存できていなかった可能性があります）。入れ直してください`, 6000), 1700); if (draftP.bgm && !M.has(draftP.bgm.key)) draftP.bgm = null;
           P = draftP; if (title && !P.title) P.title = title; $('[data-e="orient"]').value = P.orient || 'v';
           ready = true; layout(); fitTl(); changed(); seek(0); tip('前回の続きを開きました', 1500);
           return;

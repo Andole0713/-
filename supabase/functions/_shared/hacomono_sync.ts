@@ -24,6 +24,12 @@ async function saveLink(db: Db, memberId: string, patch: Record<string, unknown>
 async function resolveHacomonoMember(db: Db, client: HacomonoClient, profile: Profile, hint?: number): Promise<{ id: number } | { error: string; status: SyncResult["status"] }> {
   const { data: link } = await db.from("hacomono_links").select("hacomono_member_id").eq("member_id", profile.id).maybeSingle();
   if (link?.hacomono_member_id) return { id: Number(link.hacomono_member_id) };
+  // メールアドレスの確認が済んでいないアカウントは、hacomono の会員と結ばない
+  //（他人のメールアドレスで登録して、その人のプランに結びつくのを防ぐ）
+  try {
+    const { data: u } = await db.auth.admin.getUserById(profile.id);
+    if (u?.user && !u.user.email_confirmed_at) return { error: "メールアドレスの確認がまだ済んでいません", status: "unlinked" };
+  } catch { /* 確かめられないときは、これまでどおり進める */ }
   let id = hint;
   if (!id) {
     if (!profile.email) return { error: "アプリにメールアドレスがありません", status: "unlinked" };
@@ -51,6 +57,20 @@ export async function syncMember(db: Db, client: HacomonoClient, map: PlanMapRow
     const d = decideAccess(member, plans, map, today);
 
     if (d.kind === "none") {
+      // 前回まで hacomono のオンラインのプランで使えていた人：プランが消えた・店舗だけのプランに変わった
+      // → 利用できる期限を昨日までに縮める（残ったままだと、最大2か月使えて毎月の回数も入り続ける）
+      const { data: prev } = await db.from("hacomono_links").select("status").eq("member_id", profile.id).maybeSingle();
+      if (prev?.status === "active") {
+        const [y, m, dd] = today.split("-").map(Number);
+        const yesterday = new Date(Date.UTC(y, m - 1, dd - 1)).toISOString().slice(0, 10);
+        if (!profile.access_until || profile.access_until > yesterday) {
+          const { error } = await db.from("profiles").update({ access_until: yesterday }).eq("id", profile.id);
+          if (error) throw error;
+        }
+        const detail = `オンラインのプランがなくなりました（削除・店舗だけのプランへの変更など）。利用できる期限を${yesterday}までにしました`;
+        await saveLink(db, profile.id, { status: "ended", detail });
+        return { ...base, status: "ended", detail, changed: true };
+      }
       await saveLink(db, profile.id, { status: "none", detail: d.reason });
       return { ...base, status: "none", detail: d.reason };
     }
