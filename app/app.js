@@ -357,15 +357,23 @@ const VIDEO_BUCKET = 'swing-videos';
 const RETENTION_LABEL = '3か月';
 
 // 動画ファイルを再開できる方式（tus）でアップロードする。大きな動画や途切れやすい回線でも送れる。
+// 途中で止まった送信を続きから送るときは、最初に決めた保存先（objectName）のまま保存される。
+// そのため、実際に保存した場所を返す（呼んだ側は、返った場所を記録に使う）
 async function uploadVideo(file, path, onProgress, bucket = VIDEO_BUCKET) {
   const { data } = await sb.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error('ログインし直してください');
+  let used = path;
   await new Promise((resolve, reject) => {
     const upload = new TusUpload(file, {
       endpoint: `${SUPABASE_URL}/storage/v1/upload/resumable`,
       retryDelays: [0, 3000, 5000, 10000, 20000],
       headers: { authorization: `Bearer ${token}`, 'x-upsert': 'false' },
+      // 長い送信の途中でログインの鍵が新しくなっても失敗しないように、送るたびに今の鍵を使う
+      onBeforeRequest: async (req) => {
+        const t = (await sb.auth.getSession()).data.session?.access_token;
+        if (t) req.setHeader('authorization', `Bearer ${t}`);
+      },
       uploadDataDuringCreation: true,
       removeFingerprintOnSuccess: true,
       metadata: { bucketName: bucket, objectName: path, contentType: file.type || 'video/mp4', cacheControl: '3600' },
@@ -375,10 +383,13 @@ async function uploadVideo(file, path, onProgress, bucket = VIDEO_BUCKET) {
       onSuccess: () => resolve(),
     });
     upload.findPreviousUploads().then((prev) => {
-      if (prev.length) upload.resumeFromPreviousUpload(prev[0]);
+      // 同じ保存場所（バケット）の、途中で止まった送信だけを続ける
+      const p = prev.find((x) => x.metadata?.bucketName === bucket && x.metadata?.objectName);
+      if (p) { upload.resumeFromPreviousUpload(p); used = p.metadata.objectName; }
       upload.start();
-    });
+    }, () => upload.start());
   });
+  return used;
 }
 
 function videoFileName(file) {
@@ -659,16 +670,21 @@ function toLocalInput(iso) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+// 日時はいつも日本時間で出す（予約の画面と同じ。日本以外の時間帯のスマホでも時刻がずれないように）
+function jstParts(t) {
+  const d = new Date(new Date(t).getTime() + 9 * 3600000);
+  return { mo: d.getUTCMonth() + 1, day: d.getUTCDate(), w: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+}
 function fmtShort(iso) {
-  const d = new Date(iso);
-  return `${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const j = jstParts(iso);
+  return `${j.mo}/${j.day}（${WEEK[j.w]}）${String(j.h).padStart(2, '0')}:${String(j.mi).padStart(2, '0')}`;
 }
 function meetingWhen(iso, min = 20) {
-  const d = new Date(iso);
-  return `<b class="when">${d.getMonth() + 1}/${d.getDate()}<small>（${WEEK[d.getDay()]}）</small><em>${hhmm(d)}〜${hhmm(d.getTime() + min * 60000)}</em></b>`;
+  const j = jstParts(iso); const t = new Date(iso).getTime();
+  return `<b class="when">${j.mo}/${j.day}<small>（${WEEK[j.w]}）</small><em>${hhmm(t)}〜${hhmm(t + min * 60000)}</em></b>`;
 }
 // 時刻（18:55）と、ミーティングの時間帯（11/27（金）18:55〜19:15）。お客様が終わりの時刻も分かるように、ミーティングは必ず「〜終わり」まで出す
-const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const hhmm = (t) => { const j = jstParts(t); return `${String(j.h).padStart(2, '0')}:${String(j.mi).padStart(2, '0')}`; };
 const meetRange = (m) => `${fmtShort(m.scheduled_at)}〜${hhmm(new Date(m.scheduled_at).getTime() + (m.duration_min || 20) * 60000)}`;
 const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString(); };
 // 今月の1日（YYYY-MM-01）。追加本数が有効な月の判定に使う
@@ -1343,9 +1359,10 @@ function nextAction({ latest, rmNow, practicedToday, cr, pending, tasks, done, n
   const gone = (cr?.expired || []);
   const goneKey = `atg-expired-seen:${p.id}:${monthKey()}`;
   if (gone.length && !local.get(goneKey)) {
-    local.set(goneKey, '1');
     const last = gone.reduce((a, c) => (c.expires_on > a ? c.expires_on : a), '');
-    return card('⌛', `${esc(fmtMD(last))}で期限が切れた回数が${gone.length}回ありました`, '回数は、付与された月の翌々月末まで使えます。期限が近い回数は、ホームでお知らせします', '#/submit', '撮影・提出へ', 'video');
+    // 「見た」の印は、画面に4秒出たあとに付ける（描き直しが重なって、見る前に消えないように。⑩）
+    return card('⌛', `${esc(fmtMD(last))}で期限が切れた回数が${gone.length}回ありました`, '回数は、付与された月の翌々月末まで使えます。期限が近い回数は、ホームでお知らせします', '#/submit', '撮影・提出へ', 'video')
+      .replace('class="next-action', `data-seen-key="${esc(goneKey)}" class="next-action`);
   }
   if (soon.length) {
     // 何の回数か（動画・ミーティング）を分けて伝える。動画が残っていれば撮影へ、ミーティングだけなら予約の画面へ
@@ -2403,8 +2420,16 @@ document.addEventListener('change', (ev) => {
 
 // 動画を送る：1画面ずつ順番に進む（動画 → クラブ → 撮影方向 → お悩み → 確認・送信）
 // 送信の途中で止まった動画があるか（再開できる送信の記録が、この端末に残っている）。C5
+// 再開できるのは24時間まで（保存先の決まり）。それより古い記録は消して、案内も出さない（⑪）
 function tusLeftover() {
-  try { return Object.keys(localStorage).some((k) => k.startsWith('tus::')); } catch { return false; }
+  try {
+    const limit = Date.now() - 24 * 3600000;
+    return Object.keys(localStorage).filter((k) => k.startsWith('tus::')).some((k) => {
+      let t = 0; try { t = Date.parse(JSON.parse(localStorage.getItem(k) || '{}').creationTime || '') || 0; } catch { /* 読めない記録 */ }
+      if (t && t >= limit) return true;
+      localStorage.removeItem(k); return false;
+    });
+  } catch { return false; }
 }
 const WIZ_STEPS = ['動画を選ぶ', 'クラブを選ぶ', '撮影方向を選ぶ', 'お悩み・質問', '確認して送る'];
 function submitWizard(myClubs, videoLeft = null) {
@@ -6605,6 +6630,8 @@ async function render() {
       }
     }
     if (y !== null) window.scrollTo(0, y);
+    // 一度だけ知らせるカード：画面に4秒出ていたら「見た」にする
+    $app.querySelectorAll('[data-seen-key]').forEach((el) => setTimeout(() => { if (el.isConnected) local.set(el.dataset.seenKey, '1'); }, 4000));
   };
   try {
     if (!configured) return paint(viewAuth());
@@ -8220,8 +8247,12 @@ const forms = {
   submit: async (f) => {
     unlockAudio(); // スマホでは、押した瞬間に音の準備をしておかないと後で鳴らせない
     const h = state.handoff;
-    const file = f.video.files[0] || (h ? new File([h.blob], h.name || 'swingframe.mp4', { type: h.type || h.blob.type || 'video/mp4' }) : null);
+    // SwingFrame の動画は、撮った時刻を「ファイルの日時」にする（送り直しのとき、続きから送れるように）
+    const file = f.video.files[0] || (h ? new File([h.blob], h.name || 'swingframe.mp4', { type: h.type || h.blob.type || 'video/mp4', lastModified: h.ts || Date.now() }) : null);
     if (!file) { wizGo(1); throw new Error('送る動画を選んでください'); }
+    // 確認の画面より前で（キーボードの「完了」などで）送信されたときは、確認の画面へ進むだけにする（⑭）
+    const wz = document.getElementById('wiz');
+    if (wz && wz.dataset.step !== '5') { wizGo(5); return; }
     if (!f.club.value) { wizGo(2); throw new Error('クラブを選んでください'); }
     if (!f.angle.value) { wizGo(3); throw new Error('撮影方向を選んでください'); }
     if (file.type && !file.type.startsWith('video/')) throw new Error('動画ファイルを選んでください');
@@ -8229,7 +8260,10 @@ const forms = {
       render();
       throw new Error('動画を送れる回数が残っていません。追加（1回5,500円）は、コンシェルジュサポートからお申し込みください。');
     }
-    const path = `${state.profile.id}/${videoFileName(file)}`;
+    // 同じ動画を送り直すときは、同じ保存先を使う。送信が済んでいれば送り直さず、記録だけをやり直す（⑦⑧）
+    const key = videoKey(file);
+    if (state.pendingSend?.key !== key) state.pendingSend = { key, path: `${state.profile.id}/${videoFileName(file)}`, uploaded: false };
+    const ps = state.pendingSend;
     const box = document.getElementById('upload-progress');
     const bar = document.getElementById('upload-bar');
     const pct = document.getElementById('upload-percent');
@@ -8244,11 +8278,18 @@ const forms = {
     const t0 = Date.now();
     try {
       try {
-        await uploadVideo(file, path, (r) => {
-          const v = Math.round(r * 100);
-          bar.style.width = `${v}%`; pct.textContent = `${v}%`;
-        });
+        if (!ps.uploaded) {
+          ps.path = await uploadVideo(file, ps.path, (r) => {
+            const v = Math.round(r * 100);
+            bar.style.width = `${v}%`; pct.textContent = `${v}%`;
+          });
+          ps.uploaded = true;
+        }
       } catch (e) { logEvent('upload_fail', `${mb}MB ${fromSwing ? 'SwingFrame' : 'カメラロール'}：${e.message}`); throw e; }
+      const path = ps.path;
+      // 前回、記録は届いたのに通信が切れて失敗と出ていたときは、もう記録しない（二重に記録して回数が2つ減らないように）
+      const dup = await sb.from('submissions').select('id').eq('member_id', state.profile.id).eq('video_path', path).limit(1).then((r) => r.data?.length > 0, () => false);
+      if (!dup) {
       const row = { member_id: state.profile.id, video_path: path, club: f.club.value, angle: f.angle.value, question: f.question.value.trim() };
       // 統計用（撮影方法・撮り直した回数・アップロードの時間と容量）。データベースが未更新でも送信はできるようにする
       const est = Math.round(Number(f.est_distance?.value) || 0);
@@ -8258,12 +8299,16 @@ const forms = {
       if (error && ['PGRST204', '42703'].includes(error.code) && 'est_distance' in extra) { delete extra.est_distance; ({ error } = await sb.from('submissions').insert({ ...row, ...extra })); }
       if (error && ['PGRST204', '42703'].includes(error.code)) await must(sb.from('submissions').insert(row));
       else if (error) throw error;
+      }
+      state.pendingSend = null;
     } catch (e) {
       // 失敗したら「送信中…」を消して、画面の中で理由とやり直し方を伝える（入力した内容はそのまま）
       console.error(e);
       box.classList.add('hidden');
       bar.style.width = '0%'; pct.textContent = '0%';
-      const msg = '動画を送信できませんでした。電波のよい場所で、もう一度「動画を送信する」を押してください。';
+      // サーバーからの日本語の理由（回数が残っていない など）は、そのまま伝える
+      const msg = e?.message && HAS_JA.test(e.message) && !/送信できませんでした/.test(e.message) ? e.message
+        : '動画を送信できませんでした。電波のよい場所で、もう一度「動画を送信する」を押してください。';
       if (errBox) { errBox.textContent = `${msg}何度やってもうまくいかないときは、コンシェルジュサポートでお知らせください。`; errBox.hidden = false; }
       throw new Error(msg);
     } finally {
@@ -8746,7 +8791,11 @@ document.addEventListener('submit', async (ev) => {
   const label = btn?.innerHTML;
   if (btn) { btn.disabled = true; btn.classList.add('is-busy'); if (!btn.querySelector('img, svg')) btn.textContent = '処理しています…'; }
   badgeAt = 0; // 保存したあとは、メニューの件数を読み直す
-  try { await forms[f.dataset.form](f, ev); } catch (e) { console.error(e); logError(`form ${f.dataset.form}: ${e?.message || e}`); toast(errText(e), true); }
+  try {
+    await forms[f.dataset.form](f, ev);
+    // 保存できたら、いまの入力を「保存した内容」にする（描き直さない画面で「書きかけ」と出ないように。⑨）
+    if (f.isConnected) f.querySelectorAll('input, textarea').forEach((e) => { if (/checkbox|radio/.test(e.type)) e.defaultChecked = e.checked; else if (e.type !== 'file') e.defaultValue = e.value; });
+  } catch (e) { console.error(e); logError(`form ${f.dataset.form}: ${e?.message || e}`); toast(errText(e), true); }
   if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); if (label != null) btn.innerHTML = label; }
 });
 

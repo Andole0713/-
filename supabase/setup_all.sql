@@ -1,6 +1,6 @@
 -- ==========================================================================
 -- 新しい Supabase プロジェクトを、最初から一度に準備する SQL
---   これまでの supabase/migrations/ の SQL（51本）を、古い順に1本にまとめたものです。
+--   これまでの supabase/migrations/ の SQL（57本）を、古い順に1本にまとめたものです。
 --   新しいプロジェクトの SQL Editor に、このファイルの中身をすべて貼り付けて「Run」を押してください。
 --   （「破壊的な操作が含まれています」と出たら「Run query」を押して大丈夫です）
 --   ※ すでに使っているプロジェクトでは実行しないでください（新しいプロジェクト専用）。
@@ -4462,3 +4462,269 @@ end;
 $$;
 revoke execute on function public.set_coach_video_favorite(uuid, boolean) from public, anon;
 grant execute on function public.set_coach_video_favorite(uuid, boolean) to authenticated;
+
+-- ==========================================================================
+-- 20261223000000_swing_scores.sql
+-- ==========================================================================
+-- スイング採点：コーチが P1〜P10 の場面ごとに「クラブ・上半身・下半身」を100点満点で採点する
+--   ・scores   … {"P1":[クラブ,上半身,下半身], ...}（0〜100。未採点は null）
+--   ・comments … {"P4":"コメント"}（会員に表示）
+--   ・drills   … {"P4":"ドリルのID"}（おすすめドリル。その会員に届いたドリルから選ぶ）
+--   ・会員は自分の採点だけ見られる。付ける・直す・消すのは管理者（コーチ）だけ
+-- Supabase の SQL Editor でこのファイルの中身を実行してください（何度実行しても大丈夫です）。
+
+create table if not exists public.swing_scores (
+  id         uuid primary key default gen_random_uuid(),
+  member_id  uuid not null references public.profiles (id) on delete cascade,
+  lesson_id  uuid references public.lessons (id) on delete set null,
+  scored_on  date not null default current_date,
+  scores     jsonb not null default '{}'::jsonb check (jsonb_typeof(scores) = 'object'),
+  comments   jsonb not null default '{}'::jsonb check (jsonb_typeof(comments) = 'object'),
+  drills     jsonb not null default '{}'::jsonb check (jsonb_typeof(drills) = 'object'),
+  note       text not null default '' check (char_length(note) <= 1000),
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists swing_scores_member_idx on public.swing_scores (member_id, scored_on desc, created_at desc);
+
+alter table public.swing_scores enable row level security;
+drop policy if exists "swing_scores: 本人と管理者は閲覧" on public.swing_scores;
+create policy "swing_scores: 本人と管理者は閲覧" on public.swing_scores for select to authenticated
+  using (member_id = auth.uid() or public.is_admin());
+drop policy if exists "swing_scores: 管理者は追加" on public.swing_scores;
+create policy "swing_scores: 管理者は追加" on public.swing_scores for insert to authenticated with check (public.is_admin());
+drop policy if exists "swing_scores: 管理者は変更" on public.swing_scores;
+create policy "swing_scores: 管理者は変更" on public.swing_scores for update to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "swing_scores: 管理者は削除" on public.swing_scores;
+create policy "swing_scores: 管理者は削除" on public.swing_scores for delete to authenticated using (public.is_admin());
+
+grant select, insert, update, delete on public.swing_scores to authenticated;
+
+-- ==========================================================================
+-- 20261224000000_submission_est_distance.sql
+-- ==========================================================================
+-- 動画を送るときに、そのクラブの推定飛距離（ヤード）を入力してもらう（任意）
+--   ・スイング採点の総合点（飛距離 20％）に使う。コーチは採点画面で、直近3回の中央値を見て直せる
+-- Supabase の SQL Editor でこのファイルの中身を実行してください（何度実行しても大丈夫です）。
+
+alter table public.submissions add column if not exists est_distance smallint;
+alter table public.submissions drop constraint if exists submissions_est_distance_check;
+alter table public.submissions add constraint submissions_est_distance_check check (est_distance is null or est_distance between 10 and 400);
+
+-- 画面からすぐ使えるように、API の設定を読み直す
+notify pgrst, 'reload schema';
+
+-- ==========================================================================
+-- 20261225000000_swing_criteria_private.sql
+-- ==========================================================================
+-- スイング採点：採点基準と、体の事情のメモを、スタッフだけが読める場所に移す
+--   ・swing_criteria … 採点基準（チェック項目・配点・お客様向けの言い方）。オルタイム独自の基準なので、プログラムには書かずここに置く
+--                       中身は、別にお渡しする「採点基準の登録用のSQL」で入れる（GitHub には置かない）
+--   ・swing_private  … 必須の免除（理由・体の事情のメモ）。会員本人にも見せない
+--   ・swing_scores.summary … 会員の画面に出す結果（コーチが保存するときに計算する。採点基準の文と配点は入れない）
+-- Supabase の SQL Editor でこのファイルの中身を実行してください（何度実行しても大丈夫です）。
+
+create table if not exists public.swing_criteria (
+  id    text primary key check (id ~ '^P([1-9]|10)-[0-9]{1,2}$'),
+  p     text not null check (p ~ '^P([1-9]|10)$'),
+  part  text not null check (char_length(part) between 1 and 20),
+  pts   smallint not null check (pts between 1 and 20),
+  text  text not null check (char_length(text) between 1 and 200),
+  easy  text not null check (char_length(easy) between 1 and 200),
+  sort  integer not null default 0
+);
+alter table public.swing_criteria enable row level security;
+drop policy if exists "swing_criteria: 管理者だけ" on public.swing_criteria;
+create policy "swing_criteria: 管理者だけ" on public.swing_criteria for all to authenticated using (public.is_admin()) with check (public.is_admin());
+revoke all on public.swing_criteria from anon;
+grant select, insert, update, delete on public.swing_criteria to authenticated;
+
+create table if not exists public.swing_private (
+  member_id  uuid primary key references public.profiles (id) on delete cascade,
+  exempt     jsonb not null default '[]'::jsonb check (jsonb_typeof(exempt) = 'array'),
+  updated_at timestamptz not null default now()
+);
+alter table public.swing_private enable row level security;
+drop policy if exists "swing_private: 管理者だけ" on public.swing_private;
+create policy "swing_private: 管理者だけ" on public.swing_private for all to authenticated using (public.is_admin()) with check (public.is_admin());
+revoke all on public.swing_private from anon;
+grant select, insert, update, delete on public.swing_private to authenticated;
+
+alter table public.swing_scores add column if not exists summary jsonb;
+
+-- これまで採点の行に入れていた免除（体の事情のメモ）を、スタッフだけが読める表に移して、採点の行からは消す
+insert into public.swing_private (member_id, exempt)
+select distinct on (member_id) member_id, scores -> 'exempt'
+from public.swing_scores
+where scores ? 'exempt' and jsonb_typeof(scores -> 'exempt') = 'array'
+order by member_id, scored_on desc, created_at desc
+on conflict (member_id) do nothing;
+update public.swing_scores set scores = scores - 'exempt' where scores ? 'exempt';
+
+notify pgrst, 'reload schema';
+
+-- ==========================================================================
+-- 20261226000000_first_meeting_video.sql
+-- ==========================================================================
+-- 初回の決まり（原則、動画が先）
+-- 事前アンケートのお願い（毎日10:00）で、まだ動画が1本もない会員には「明日までに1本」と一言足す。
+-- 中身は 20261123100000_staff_tools.sql の remind_meeting_pre と同じで、最後の一文だけ変えている。
+create or replace function public.remind_meeting_pre()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  r record;
+  n int := 0;
+  tomorrow date := (now() at time zone 'Asia/Tokyo')::date + 1;
+  after10 boolean := extract(hour from (now() at time zone 'Asia/Tokyo')) >= 10;
+  novideo boolean;
+begin
+  if to_regclass('public.concierge_messages') is null then return 0; end if;
+  for r in
+    select id, member_id, scheduled_at from public.meetings
+     where status = 'scheduled' and pre_at is null and pre_reminded_at is null
+       and scheduled_at > now()
+       and ((after10 and (scheduled_at at time zone 'Asia/Tokyo')::date = tomorrow)
+            or scheduled_at <= now() + interval '24 hours')
+  loop
+    novideo := not exists (select 1 from public.submissions s where s.member_id = r.member_id);
+    insert into public.concierge_messages (member_id, from_staff, sender_id, body, is_auto)
+    values (r.member_id, true, null,
+      case when (r.scheduled_at at time zone 'Asia/Tokyo')::date = tomorrow then '明日 ' else '本日 ' end
+      || to_char(r.scheduled_at at time zone 'Asia/Tokyo', 'FMMM/FMDD HH24:MI') || ' からのオンライン面談の前に、事前アンケートへのご回答をお願いします。' || chr(10)
+      || 'ホームの「次回の面談」から3分ほどで答えられます。'
+      || case when novideo
+           then 'まだスイング動画が届いていないので、面談の前に1本お送りください。スイングを見たうえでお話しできます（間に合わなくても大丈夫です。面談で撮り方をお伝えします）。'
+           else '最新のスイング動画もお送りいただくと、面談でより詳しくお話しできます。' end, true);
+    update public.meetings set pre_reminded_at = now() where id = r.id;
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+revoke execute on function public.remind_meeting_pre() from public, anon, authenticated;
+
+-- ==========================================================================
+-- 20261229000000_credit_carryover_2months.sql
+-- ==========================================================================
+-- 権利（動画・ミーティングの回数）の持ち越しを2か月にする
+--   ・付与された月の「翌々月末」まで有効（例：1月に付与 → 3月31日まで）
+--   ・まだ運用前なので、使っていない回数の期限もこの決まりにそろえる
+--   ・期間のプラン（6・9・12か月上達プログラム）の受講期限は、最後の月の分を使えるように「月数＋2か月目の月末」になる
+--     （受講期限はアプリの hacomono 連携の処理で決める。supabase/functions/_shared/hacomono.ts）
+-- Supabase の SQL Editor でこのファイルの中身を実行してください（何度実行しても大丈夫です）。
+
+create or replace function public.credit_expiry(p_granted date)
+returns date language sql immutable set search_path = '' as $$
+  select (date_trunc('month', p_granted) + interval '3 months' - interval '1 day')::date;
+$$;
+
+-- 使っていない回数の期限を、新しい決まりにそろえる（運用前のため、延ばす方向だけ）
+update public.credits set expires_on = public.credit_expiry(granted_on)
+ where used_at is null and expires_on < public.credit_expiry(granted_on);
+
+-- ==========================================================================
+-- 20261230000000_review_fixes.sql
+-- ==========================================================================
+-- 見直しで見つかった回数（ミーティングの権利）まわりの直し（docs/見直しの結果_2026-12.md の ①②③）
+-- Supabase の SQL Editor でこのファイルの中身を実行してください（何度実行しても大丈夫です）。
+
+-- =========================================================
+-- ① 予約には「ミーティングの日まで期限が残っている回数」を使う
+--    （先に期限が切れる回数を使うと、キャンセルで戻ってきたときにはもう使えない）
+--    そういう回数がないときだけ、今使える回数の中から期限が近いものを使う
+-- =========================================================
+create or replace function public.use_credit_for(p_member uuid, p_kind text, p_ref_type text, p_ref_id uuid, p_need_until date)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  cid uuid;
+begin
+  select id into cid from public.credits
+   where member_id = p_member and kind = p_kind and used_at is null
+     and expires_on >= greatest(public.jst_today(), coalesce(p_need_until, public.jst_today()))
+   order by expires_on, granted_on, created_at
+   limit 1 for update skip locked;
+  if cid is null then
+    return public.use_credit(p_member, p_kind, p_ref_type, p_ref_id);
+  end if;
+  update public.credits set used_at = now(), used_ref_type = p_ref_type, used_ref_id = p_ref_id where id = cid;
+  return cid;
+end;
+$$;
+revoke execute on function public.use_credit_for(uuid, text, text, uuid, date) from public, anon, authenticated;
+
+-- =========================================================
+-- ①② ミーティングの回数の出し入れ
+--   ・8時間を切ったキャンセル（cancel_my_meeting）では、使った回数をそのまま使ったままにする
+--     （いったん戻して別の回数を使い直すと、期限切れの回数が戻ってきて2つ減ることがあった）
+--   ・すでに回数が付いている予約に、もう1つ付けない（キャンセルから「予定」に戻したとき）
+-- =========================================================
+create or replace function public.credits_on_meeting()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  had boolean := false;
+  hold boolean := false;
+begin
+  if tg_op in ('UPDATE', 'DELETE') then had := old.pay_type = 'credit' and old.status <> 'canceled'; end if;
+  if tg_op in ('INSERT', 'UPDATE') then hold := new.pay_type = 'credit' and new.status <> 'canceled'; end if;
+  if had and not hold then
+    -- 8時間を切ったキャンセルのときは戻さない（cancel_my_meeting が印を付ける）
+    if tg_op = 'UPDATE' and coalesce(current_setting('app.keep_credit', true), '') = old.id::text then return null; end if;
+    perform public.release_credit('meeting', old.id);
+  end if;
+  if hold and not had then
+    if not exists (select 1 from public.credits where used_ref_type = 'meeting' and used_ref_id = new.id) then
+      perform public.use_credit_for(new.member_id, 'meeting', 'meeting', new.id, (new.scheduled_at at time zone 'Asia/Tokyo')::date);
+    end if;
+  end if;
+  return null;
+end;
+$$;
+
+create or replace function public.cancel_my_meeting(p_id uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_me uuid := auth.uid();
+  m record;
+  v_late boolean;
+begin
+  select * into m from public.meetings where id = p_id and member_id = v_me for update;
+  if m.id is null then raise exception '予約が見つかりません'; end if;
+  if m.status <> 'scheduled' then raise exception 'この予約はキャンセルできません'; end if;
+  if m.scheduled_at <= now() then raise exception '開始時刻を過ぎた予約はキャンセルできません'; end if;
+  v_late := m.scheduled_at < now() + interval '8 hours';
+  -- 8時間を切ったキャンセルは、使った回数をそのまま使ったままにする（この処理の中だけの印）
+  if v_late then perform set_config('app.keep_credit', p_id::text, true); end if;
+  update public.meetings set status = 'canceled', updated_at = now() where id = p_id;
+  if v_late then perform set_config('app.keep_credit', '', true); end if;
+  update public.profiles set next_meeting_at = (
+    select min(scheduled_at) from public.meetings where member_id = v_me and status = 'scheduled' and scheduled_at > now() - interval '2 hours')
+   where id = v_me;
+  return case when v_late then 'late' else 'refunded' end;
+end;
+$$;
+revoke execute on function public.cancel_my_meeting(uuid) from public, anon;
+grant execute on function public.cancel_my_meeting(uuid) to authenticated;
+
+-- =========================================================
+-- ③ 申し込みの「確認済み」を会員が自分で付けられないようにする
+--    （security definer のトリガーの中では current_user が postgres になり、
+--      「信頼できる書き込み」と見なされていたため、ふつうの権限で動かす）
+-- =========================================================
+create or replace function public.plan_applications_guard()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() and not public.is_trusted_writer() then
+    new.confirmed_at := null;
+    new.confirmed_by := null;
+    new.applied_at := now();
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.plan_applications_guard() from public, anon, authenticated;
+
+notify pgrst, 'reload schema';
