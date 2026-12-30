@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v63</div>
+      <div id="hVer">v64</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -655,7 +655,7 @@ var $=function(s){return document.querySelector(s)};
 
 /* ============ state ============ */
 var DEF={guide:'dtl',mirror:false,scale:.44,cx:.5,cy:.62,op:.6,zoom:1,face:'environment',
-         dur:120,cd:0,q:'hi',
+         dur:120,cd:0,q:'std',
          img:null,cut:true,auto:'off',sens:5,post:8,trig:'both',asens:5};
 var gAR=0.5,gAX=0.5;
 /* where the body sits inside each guide image, as a fraction of its width.
@@ -712,7 +712,10 @@ async function startCam(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)
     throw new Error('この環境ではカメラAPIが使えません。HTTPS（またはlocalhost）で開いてください。');
   if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
-  var vc={facingMode:{ideal:S.face},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:lowFps?30:60}};
+  /* 「標準」は 1280×720。iPhone では 1080p・60fps だと映像の書き込みが追いつかず、
+     スイングの途中で映像だけ止まることがあった（音は続く）。safeQ はその後の軽い設定 */
+  var big=effQ()!=='std';
+  var vc={facingMode:{ideal:S.face},width:{ideal:big?1920:1280},height:{ideal:big?1080:720},frameRate:{ideal:lowFps?30:60}};
   /* the mic drives impact detection, but a denied mic must not cost us the
      camera — fall back to video only */
   try{
@@ -882,13 +885,19 @@ function mime(){
   for(var i=0;i<c.length;i++){try{if(MediaRecorder.isTypeSupported(c[i]))return c[i]}catch(e){}}
   return '';
 }
-var QBPS={std:8,hi:16,max:25},QORD=['std','hi','max'];
+var QBPS={std:6,hi:16,max:25},QORD=['std','hi','max'];
+/* the quality actually used: the setting, lowered after the picture stopped mid-take */
+function effQ(){
+  var q=S.q in QBPS?S.q:'std';
+  if(qCap&&QORD.indexOf(q)>QORD.indexOf(qCap))q=qCap;
+  return q;
+}
 /* bits per second for a take: 60fps needs about twice what 30fps does */
 function vbps(f){
-  var q=S.q in QBPS?S.q:'hi';
-  if(qCap&&QORD.indexOf(q)>QORD.indexOf(qCap))q=qCap;
-  return Math.round(QBPS[q]*((f||fps)>=50?1:0.6)*1e6);
+  return Math.round(QBPS[effQ()]*((f||fps)>=50?1:0.6)*1e6);
 }
+/* this phone stopped writing the picture before: start light (remembered per phone) */
+try{if(localStorage.getItem('swingframe.safe')==='1'){qCap='std'}}catch(e){}
 function tapRec(){
   if(recording&&autoRec){
     /* With automatic recording on (and especially when it listens for the
@@ -1020,6 +1029,17 @@ function onStop(){
   /* store the take as recorded first, then repair it: if the phone runs out of
      memory while the whole file is read for the repair, the take is already saved (S12) */
   if(!keepGoing)toast('保存しています…（終わるまで閉じないでください）');
+  /* the picture stopped while the sound went on: say so, and record lighter from now on */
+  trackEnds(blob).then(function(te){
+    if(!te||!(te.video>0)||!(te.audio>0)||te.audio-te.video<1)return;
+    clip.stall=te.video;
+    if(effQ()!=='std'||!lowFps){
+      if(effQ()!=='std')qCap='std';else lowFps=true;
+      try{localStorage.setItem('swingframe.safe','1')}catch(e){}
+      if(stream&&!recording)startCam().catch(function(){});
+    }
+    setTimeout(function(){rWarn('映像が '+te.video.toFixed(1)+' 秒目で止まっていました（スマホの処理が追いつかなかったため）。次からは軽い設定で撮影します。お手数ですが、もう一度撮ってください。')},900);
+  });
   flatMp4(blob).then(function(b){clip.blob=b||blob;clip.type=(b&&b.type)||clip.type;return addClip(clip)}).then(function(){
     if(hid)setTimeout(function(){toast('画面が消えたため、そこで録画を止めました（それまでの分は保存されています）')},600);
     if(!keepGoing){
@@ -1685,6 +1705,54 @@ function markSample(m){
   if(hotN>=2)swingT=Math.max(0,(hotStart-recT0)/1000-0.15);
   hotN=0;
 }
+/* how far the picture and the sound each go in a fragmented mp4 (Safari's
+   recordings): {video:sec, audio:sec}, or null when it cannot be read */
+function trackEnds(blob){
+  if(!blob||!/mp4/i.test(blob.type||''))return Promise.resolve(null);
+  function view(a,b){return blob.slice(a,b).arrayBuffer().then(function(x){return new DataView(x)})}
+  function kids(d,s,e,cb){while(s+8<=e){var sz=d.getUint32(s),t=String.fromCharCode(d.getUint8(s+4),d.getUint8(s+5),d.getUint8(s+6),d.getUint8(s+7));if(sz<8||s+sz>e)return;cb(t,s+8,s+sz);s+=sz}}
+  function u64(d,o){return d.getUint32(o)*4294967296+d.getUint32(o+4)}
+  var tops=[];
+  function walk(off){
+    if(off+8>blob.size)return Promise.resolve();
+    return view(off,Math.min(blob.size,off+16)).then(function(d){
+      var sz=d.getUint32(0),t=String.fromCharCode(d.getUint8(4),d.getUint8(5),d.getUint8(6),d.getUint8(7));
+      if(sz===1&&d.byteLength>=16)sz=u64(d,8);else if(sz===0)sz=blob.size-off;
+      if(sz<8)return;tops.push({t:t,o:off,n:sz});return walk(off+sz);
+    });
+  }
+  return walk(0).then(function(){
+    var moov=tops.filter(function(b){return b.t==='moov'})[0],moofs=tops.filter(function(b){return b.t==='moof'});
+    if(!moov||!moofs.length||moov.n>4e6)return null;
+    return Promise.all([view(moov.o,moov.o+moov.n)].concat(moofs.map(function(b){return view(b.o,b.o+b.n)}))).then(function(vs){
+      var mv=vs[0],trk={},defDur={},end={};
+      kids(mv,0,mv.byteLength,function(t,b,e){if(t!=='moov')return;kids(mv,b,e,function(t2,p,q){
+        if(t2==='mvex')kids(mv,p,q,function(t3,r){if(t3==='trex')defDur[mv.getUint32(r+4)]=mv.getUint32(r+12)});
+        else if(t2==='trak'){var tk={};kids(mv,p,q,function(t3,r,s2){
+          if(t3==='tkhd')tk.id=mv.getUint32(r+(mv.getUint8(r)?20:12));
+          else if(t3==='mdia')kids(mv,r,s2,function(t4,u){
+            if(t4==='mdhd')tk.ts=mv.getUint32(u+(mv.getUint8(u)?20:12));
+            else if(t4==='hdlr')tk.type=String.fromCharCode(mv.getUint8(u+8),mv.getUint8(u+9),mv.getUint8(u+10),mv.getUint8(u+11));
+          });
+        });if(tk.id)trk[tk.id]=tk}
+      })});
+      vs.slice(1).forEach(function(d){kids(d,0,d.byteLength,function(t,b,e){if(t!=='moof')return;kids(d,b,e,function(t2,b2,e2){
+        if(t2!=='traf')return;var id=0,dd=0,base=null,sum=0;
+        kids(d,b2,e2,function(t3,p){var fl=d.getUint32(p)&0xffffff,v=d.getUint8(p),o;
+          if(t3==='tfhd'){id=d.getUint32(p+4);o=p+8;dd=defDur[id]||0;if(fl&1)o+=8;if(fl&2)o+=4;if(fl&8)dd=d.getUint32(o)}
+          else if(t3==='tfdt')base=v?u64(d,p+4):d.getUint32(p+4);
+          else if(t3==='trun'){var n=d.getUint32(p+4),i;o=p+8;if(fl&1)o+=4;if(fl&4)o+=4;
+            for(i=0;i<n;i++){if(fl&0x100){sum+=d.getUint32(o);o+=4}else sum+=dd;if(fl&0x200)o+=4;if(fl&0x400)o+=4;if(fl&0x800)o+=4}}
+        });
+        if(!id)return;var from=base!=null?base:(end[id]||0);end[id]=Math.max(end[id]||0,from+sum);
+      })})});
+      var out={};
+      Object.keys(trk).forEach(function(id){var tk=trk[id];if(!tk.ts||!end[id])return;
+        if(tk.type==='vide')out.video=end[id]/tk.ts;else if(tk.type==='soun')out.audio=end[id]/tk.ts});
+      return out;
+    });
+  }).catch(function(){return null});
+}
 /* The impact in a saved take: the sharpest, loudest crack in its sound.
    Runs once after the take is saved, off the recording path. null when the
    sound cannot be read or nothing stands out */
@@ -1827,7 +1895,10 @@ var sgGuide=seg('#segGuide',function(){return S.guide},function(v){S.guide=v});
 var sgFace=seg('#segFace',function(){return S.face},function(v){if(S.face!==v){S.face=v;startCam().catch(function(e){toast(e.message||'カメラ切替に失敗')})}});
 var rDur=rng('#rDur','#vDur',function(){return S.dur},function(v){S.dur=v},function(v){return v+'秒'});
 var sgCd=seg('#segCd',function(){return S.cd},function(v){S.cd=+v});
-var sgQ=seg('#segQ',function(){return S.q},function(v){S.q=v});
+var sgQ=seg('#segQ',function(){return S.q},function(v){
+  S.q=v;qCap=null;try{localStorage.removeItem('swingframe.safe')}catch(e){}
+  if(started&&!recording)startCam().catch(function(){});
+});
 var sgAuto=seg('#segAuto',function(){return S.auto},function(v){S.auto=v;autoTakes=0;autoReset(false)});
 var sgPost=seg('#segPost',function(){return S.post},function(v){S.post=+v});
 var sgTrig=seg('#segTrig',function(){return S.trig},function(v){S.trig=v});
@@ -2218,11 +2289,17 @@ function showCam(){
       startCam().then(function(){autoReset(false);warmUntil=Date.now()+1500}).catch(function(){});
       return;
     }
-    if(video.paused)video.play().catch(function(){});
+    /* iPhone sometimes draws the preview at the wrong size after coming back from
+       another screen (smaller and off-centre, with the guide not matching): attach
+       the camera again so it is drawn afresh, and lay out once more when it settles */
+    if(stream&&video.srcObject===stream&&!recording){video.srcObject=null;video.srcObject=stream}
+    video.play().catch(function(){});
     prevF=null;warmUntil=Date.now()+800;
     layout();
+    setTimeout(layout,400);
   },60);
 }
+video.addEventListener('resize',layout);
 $('#hLib').onclick=function(){openReview(null,'home')};
 /* 会員ページの「SwingFrame で撮影する」から来たときは、トップ画面を通らずにカメラを開く */
 if(location.hash==='#shoot'){
@@ -3505,6 +3582,12 @@ rc.addEventListener('pointercancel',function(){drawing=null;redraw()});
       a[k].cd=0;                               /* no countdown by default */
       a[k].dur=Math.max(6,Math.min(120,a[k].dur||DEF.dur));
     });
+    put(a);
+  }
+  if(a.ver<9){
+    a.ver=9;
+    /* 標準（1280×720）を初期値に：高画質の 1080p・60fps では、iPhone で映像が途中で止まることがあった */
+    ['p1','p2','p3'].forEach(function(k){if(a[k]&&a[k].q==='hi')a[k].q='std'});
     put(a);
   }
   if(a.ver<7){
