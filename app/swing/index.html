@@ -389,7 +389,7 @@ a.hbtn{text-decoration:none;color:inherit;box-sizing:border-box}
       <h1>SwingFrame</h1>
       <p>スイング撮影・スイング分析</p>
       <!-- 表示用の版数。sw.js の CACHE と必ずそろえること（片方だけ上げると更新に気づけません） -->
-      <div id="hVer">v62</div>
+      <div id="hVer">v63</div>
     </div>
     <button class="hbtn pri" id="hShoot"><i>●</i><span>スイングを撮影<em>ガイドに合わせて撮影</em></span></button>
     <button class="hbtn" id="hLib"><i>▤</i><span>ライブラリ<em id="hLibSub">保存した動画と画像</em></span></button>
@@ -1019,11 +1019,19 @@ function onStop(){
   var keepGoing=wasAuto&&S.auto!=='off'&&!fz;
   /* store the take as recorded first, then repair it: if the phone runs out of
      memory while the whole file is read for the repair, the take is already saved (S12) */
-  addClip(clip).then(function(){return flatMp4(blob)}).then(function(b){
-    if(b&&b!==blob){clip.blob=b;clip.type=b.type||clip.type;return updateClip(clip)}
-  }).then(function(){
+  if(!keepGoing)toast('保存しています…（終わるまで閉じないでください）');
+  flatMp4(blob).then(function(b){clip.blob=b||blob;clip.type=(b&&b.type)||clip.type;return addClip(clip)}).then(function(){
     if(hid)setTimeout(function(){toast('画面が消えたため、そこで録画を止めました（それまでの分は保存されています）')},600);
-    if(!keepGoing){openReview(clip.id,'cam');return}
+    if(!keepGoing){
+      openReview(clip.id,'cam');
+      /* a button take: find the impact in the recorded sound, then open on the swing */
+      if(clip.btn&&clip.swing==null)findImpact(clip.blob).then(function(t){
+        if(t==null)return;
+        clip.swing=Math.max(0,t-0.1);updateClip(clip);
+        if(cur&&cur.id===clip.id){cur.swing=clip.swing;swingFound()}
+      });
+      return;
+    }
     autoTakes++;
     toast(autoTakes+'本目を保存しました。続けて撮影できます','見る',function(){openReview(clip.id,'cam')});
   });
@@ -1506,14 +1514,17 @@ function captureRef(silent){
   return true;
 }
 function autoTick(){
-  if(!stream||cdTimer||(S.auto==='off'&&!recording)){prevF=null;return}
+  /* button takes are not analysed while recording: the extra work on every frame
+     can make some iPhones stop writing video mid-take. Their swing is found from
+     the sound after the take is saved (findImpact) */
+  if(!stream||cdTimer||S.auto==='off'||(recording&&!autoRec)){prevF=null;return}
   /* automatic recording only watches while the camera screen is showing (S6) */
   if(!recording&&!$('#camScreen').classList.contains('on')){prevF=null;return}
   if(Date.now()<warmUntil)return;               /* let exposure settle */
   if(!recording&&Date.now()<coolUntil){autoBadge('ひと休み中');return}
   var m=sampleMotion();
   if(m<0)return;
-  if(recording){if(autoRec)onSwingSample(m);else markSample(m);return}
+  if(recording){onSwingSample(m);return}
   onSetupSample(m);
 }
 /* before recording: somebody has to actually be standing in the guide box,
@@ -1674,8 +1685,34 @@ function markSample(m){
   if(hotN>=2)swingT=Math.max(0,(hotStart-recT0)/1000-0.15);
   hotN=0;
 }
+/* The impact in a saved take: the sharpest, loudest crack in its sound.
+   Runs once after the take is saved, off the recording path. null when the
+   sound cannot be read or nothing stands out */
+function findImpact(blob){
+  var AC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(!AC||!blob||blob.size>200e6)return Promise.resolve(null);
+  return blob.arrayBuffer().then(function(buf){
+    var ctx=new AC(1,44100,44100);
+    return new Promise(function(res,rej){var p=ctx.decodeAudioData(buf,res,rej);if(p&&p.then)p.then(res,rej)});
+  }).then(function(ab){
+    var d=ab.getChannelData(0),sr=ab.sampleRate,win=Math.max(1,Math.round(sr*0.005)),n=Math.floor(d.length/win);
+    if(n<20)return null;
+    var pk=new Float32Array(n),i,j,m,v;
+    for(i=0;i<n;i++){m=0;for(j=i*win;j<(i+1)*win;j++){v=d[j]<0?-d[j]:d[j];if(v>m)m=v}pk[i]=m}
+    var med=Array.prototype.slice.call(pk).sort(function(a,b){return a-b})[n>>1]||0.001;
+    var best=-1,score=0,avg=med,att;
+    for(i=1;i<n;i++){
+      att=pk[i]/(avg+1e-4);
+      if(pk[i]>Math.max(0.12,med*6)&&att>=3&&pk[i]*att>score){score=pk[i]*att;best=i}
+      avg=avg*0.9+pk[i]*0.1;
+    }
+    return best<0?null:best*win/sr;
+  }).catch(function(){return null});
+}
 /* ============ storage (IndexedDB + fallback) ============ */
 var db=null,mem=[],useMem=false;
+/* ask the browser not to clear the saved takes when space runs low */
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){})}catch(e){}
 function idb(){
   return new Promise(function(res,rej){
     if(db)return res(db);
@@ -3300,6 +3337,18 @@ function closeCut(){
   $('#rCutBox').classList.remove('on','drag');
   $('#reviewScreen').classList.remove('cutting');
   $('#rTrans').style.bottom='';
+}
+/* the swing of a button take was found after the review opened: open on it,
+   unless the person has already changed the length themselves */
+function swingFound(){
+  if(!cur||cur.swing==null)return;
+  $('#rCutAuto').disabled=false;
+  var d=vdur();if(!d)return;
+  var untouched=!(cur.cut1>cur.cut0)||(cur.cut0<=0.01&&Math.abs(cur.cut1-d)<0.05);
+  if(!untouched||d<=6)return;
+  if(!$('#rCutBox').classList.contains('on'))openCut();
+  setCut(Math.max(0,cur.swing-CUT_PRE),Math.min(d,cur.swing+CUT_POST),Math.max(0,cur.swing-CUT_PRE));
+  toast('スイングの前後（8秒前〜8秒後）だけにしました。端を動かすと直せます');
 }
 /* a take made with the button has no detected swing and no length yet, so the
    first thing to do with it is decide how much of it to keep */
